@@ -22,6 +22,6 @@ enabled = true
 [vars]
 # Cloudflare Access (Zero Trust → the Worker's Access tab: "Application values"). Allowed: the
 # "Prenota staff" policy's email addresses, signing in with a code sent by email.
-ACCESS_TEAM_DOMAIN = "royal-truth-fd26.cloudflareaccess.com"
+ACCESS_TEAM_DOMAIN = "tenutaroveglia.cloudflareaccess.com"
 ACCESS_AUD = "01d24ac441ba2b2a8c592b6b9d50ed93e56049197714df099b560bd45632f932"
 PUBLIC_URL = "https://prenota-test.tenutaroveglia.workers.dev"   # to show guests' links in the admin
