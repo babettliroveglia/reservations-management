@@ -4,6 +4,7 @@
 // DEV_ADMIN_EMAIL is set (local development only).
 import { accessEmail } from './access.ts';
 import { checkBooking, newToken } from './booking-input.ts';
+import { afterChange, syncAll, syncFuture, syncSlot, syncStatus, type SyncEnv } from './calendar-sync.ts';
 import {
   bookingById, bookingsBetween, calendarDays, cancelBooking, getClosures, getSettings, getTastings, insertBookingIfRoom,
   updateBookingIfRoom, visitsWithoutGuide,
@@ -12,7 +13,7 @@ import { LANGUAGES, isLanguage } from './guides.ts';
 import { addDays, isValidDate, nowInItaly } from './rules.ts';
 import { allStaff, exceptionsOf, staffByEmail, weeklyOf } from './staff.ts';
 
-export interface Env {
+export interface Env extends SyncEnv {
   DB: D1Database;
   ASSETS: Fetcher;
   /** e.g. "roveglia.cloudflareaccess.com" */
@@ -47,13 +48,16 @@ const isAdmin = (env: Env, email: string) =>
 const ONLY_ADMIN = 'Solo gli amministratori possono farlo.';
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-async function api(request: Request, env: Env, url: URL, staff: string): Promise<Response> {
+async function api(request: Request, env: Env, url: URL, staff: string, ctx: ExecutionContext): Promise<Response> {
   const path = url.pathname;
   const method = request.method;
   if (method !== 'GET' && !request.headers.get('content-type')?.startsWith('application/json')) {
     return problem('Richiesta non valida.', 415);
   }
   const admin = isAdmin(env, staff);
+  // The Google calendar follows in the background; a failure there never stops the change itself.
+  const later = (work: () => Promise<unknown>) => afterChange(env, ctx, work);
+  const resyncAll = () => later(() => syncFuture(env));
 
   if (path === '/api/me' && method === 'GET') {
     const settings = await getSettings(env.DB);
@@ -90,6 +94,7 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
       await env.DB.prepare(`INSERT INTO staff (email, name, languages, active) VALUES (?1, ?2, ?3, ?4)
                             ON CONFLICT(email) DO UPDATE SET name = ?2, languages = ?3, active = ?4`)
         .bind(email, name, [...new Set(languages)].join(','), active ? 1 : 0).run();
+      await resyncAll();
       return json(await staffByEmail(env.DB, email));
     }
     if (!exists) return problem('Persona non trovata.', 404);
@@ -106,6 +111,7 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
         env.DB.prepare('DELETE FROM staff_weekly WHERE email = ?1').bind(email),
         ...slots.map(w => insert.bind(email, w.weekday, w.time)),
       ]);
+      await resyncAll();
       return json({ weekly: await weeklyOf(env.DB, email) });
     }
     if (part === '/exceptions' && (method === 'PUT' || method === 'DELETE')) {
@@ -120,6 +126,7 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
                               ON CONFLICT(email, date, time) DO UPDATE SET available = ?4, note = ?5`)
           .bind(email, date, time, body.available ? 1 : 0, note).run();
       }
+      await resyncAll();
       return json({ exceptions: await exceptionsOf(env.DB, email, nowInItaly().date) });
     }
   }
@@ -138,6 +145,7 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
     if (!checked.ok) return problem(checked.error);
     const booking = { token: newToken(), ...checked.booking };
     if (!(await insertBookingIfRoom(env.DB, booking, staff))) return problem(FULL, 409);
+    await later(() => syncSlot(env, booking.date, booking.time));
     const { results } = await env.DB.prepare('SELECT id FROM bookings WHERE token = ?1').bind(booking.token).all<{ id: number }>();
     return json(await bookingById(env.DB, results[0].id), 201);
   }
@@ -154,6 +162,7 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
       const checked = await checkBooking(env.DB, body, { staff: true, existing });
       if (!checked.ok) return problem(checked.error);
       if (!(await updateBookingIfRoom(env.DB, existing, checked.booking, staff))) return problem(FULL, 409);
+      await later(() => syncSlot(env, existing.date, existing.time).then(() => syncSlot(env, checked.booking.date, checked.booking.time)));
       return json(await bookingById(env.DB, existing.id));
     }
   }
@@ -173,7 +182,9 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
 
   const cancel = path.match(/^\/api\/bookings\/(\d+)\/cancel$/);
   if (cancel && method === 'POST') {
+    const booking = await bookingById(env.DB, Number(cancel[1]));
     const ok = await cancelBooking(env.DB, { id: Number(cancel[1]) }, staff);
+    if (ok && booking) await later(() => syncSlot(env, booking.date, booking.time));
     return ok ? json({ ok: true }) : problem('Prenotazione non trovata o già annullata.', 404);
   }
 
@@ -223,14 +234,26 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
       set.bind('max_party', String(maxParty)),
       set.bind('notice_minutes', String(notice)),
     ]);
+    await resyncAll();
     return json(await getSettings(env.DB));
+  }
+
+  // The shared Google calendar: its state, and a full sync on request (admins).
+  if (path === '/api/gcal' && method === 'GET') return json(await syncStatus(env));
+  if (path === '/api/gcal/sync' && method === 'POST') {
+    if (!admin) return problem(ONLY_ADMIN, 403);
+    try {
+      return json({ ...(await syncAll(env)), ...(await syncStatus(env)) });
+    } catch (err) {
+      return problem(`Sincronizzazione non riuscita: ${(err as Error).message}`, 502);
+    }
   }
 
   return problem('Non trovato.', 404);
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const staff = await staffEmail(request, env, url);
     if (!staff) {
@@ -238,7 +261,7 @@ export default {
     }
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await api(request, env, url, staff);
+        return await api(request, env, url, staff, ctx);
       } catch (err) {
         console.error(err);
         return problem('Errore del server.', 500);

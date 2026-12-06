@@ -1,12 +1,13 @@
 // The public booking Worker: serves the booking pages (public/) and the guests' API. No staff functions
 // here: those are in the separate admin Worker (src/admin.ts), behind Cloudflare Access.
 import { checkBooking, newToken } from './booking-input.ts';
+import { afterChange, syncSlot, type SyncEnv } from './calendar-sync.ts';
 import { availability, bookingByToken, cancelBooking, getSettings, getTastings, insertBookingIfRoom, offeredLanguages } from './db.ts';
 import { isLanguage } from './guides.ts';
 import { langOf, tr } from './i18n.ts';
 import { addDays, isInFuture, isValidDate, nowInItaly } from './rules.ts';
 
-export interface Env {
+export interface Env extends SyncEnv {
   DB: D1Database;
   ASSETS: Fetcher;
   /** Cloudflare Turnstile keys. Without them the booking form has no bot check (local development). */
@@ -29,7 +30,7 @@ async function turnstileOk(env: Env, token: unknown, ip: string | null): Promise
   return res.ok && ((await res.json()) as { success: boolean }).success === true;
 }
 
-async function createBooking(request: Request, env: Env): Promise<Response> {
+async function createBooking(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   if (!request.headers.get('content-type')?.startsWith('application/json')) return problem('Richiesta non valida.', 415);
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return problem('Richiesta non valida.'); }
@@ -45,6 +46,7 @@ async function createBooking(request: Request, env: Env): Promise<Response> {
   if (!(await insertBookingIfRoom(env.DB, booking))) {
     return problem('Non ci sono più posti sufficienti per questo orario in questa lingua. Scegli un altro orario o un altro giorno.', 409);
   }
+  await afterChange(env, ctx, () => syncSlot(env, booking.date, booking.time));
   return json({ token: booking.token }, 201);
 }
 
@@ -57,7 +59,7 @@ function guestView(b: NonNullable<Awaited<ReturnType<typeof bookingByToken>>>) {
   };
 }
 
-async function api(request: Request, env: Env, url: URL): Promise<Response> {
+async function api(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = url.pathname;
   const method = request.method;
 
@@ -91,7 +93,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     return json({ days: list.map(d => (d.closed ? { ...d, closed: tr(lang, d.closed) } : d)) });
   }
 
-  if (path === '/api/bookings' && method === 'POST') return createBooking(request, env);
+  if (path === '/api/bookings' && method === 'POST') return createBooking(request, env, ctx);
 
   const m = path.match(/^\/api\/bookings\/([0-9a-f]{32})(\/cancel)?$/);
   if (m) {
@@ -102,6 +104,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     if (cancel && method === 'POST') {
       if (!isInFuture(booking.date, booking.time)) return problem('La visita è già iniziata o passata: non si può più annullare.', 409);
       await cancelBooking(env.DB, { token }, 'guest');
+      await afterChange(env, ctx, () => syncSlot(env, booking.date, booking.time));
       return json(guestView((await bookingByToken(env.DB, token))!));
     }
   }
@@ -109,12 +112,12 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       let res: Response;
       try {
-        res = await api(request, env, url);
+        res = await api(request, env, url, ctx);
       } catch (err) {
         console.error(err);
         res = problem('Errore del server. Riprova tra poco.', 500);

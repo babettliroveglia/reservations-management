@@ -412,8 +412,30 @@
     } catch (err) { message('closure-message', err.message, 'error'); }
   });
 
+  // The shared Google calendar
+  function showGcal(s) {
+    const when = s.lastSync ? stamp(s.lastSync) : 'mai';
+    $('gcal-status').textContent = !s.configured
+      ? 'Non ancora collegato: vedi README.md, "Google Calendar".'
+      : `Calendario: ${s.calendarId}. Ultimo aggiornamento: ${when}.${s.lastError ? ` Ultimo errore: ${s.lastError}` : ''}`;
+    $('gcal-sync').disabled = !s.configured;
+  }
+  async function loadGcal() {
+    try { showGcal(await api('/api/gcal')); } catch (err) { $('gcal-status').textContent = err.message; }
+  }
+  $('gcal-sync').addEventListener('click', async () => {
+    message('gcal-message', '');
+    $('gcal-sync').disabled = true;
+    try {
+      const r = await api('/api/gcal/sync', 'POST', {});
+      showGcal(r);
+      message('gcal-message', `Sincronizzato: ${r.updated} orari aggiornati, ${r.removed} tolti.`, 'ok');
+    } catch (err) { message('gcal-message', err.message, 'error'); loadGcal(); }
+  });
+
   // Settings
   async function loadSettings() {
+    loadGcal();
     try {
       const s = await api('/api/settings');
       $('slot-times').value = s.slotTimes.join(', ');

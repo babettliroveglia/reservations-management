@@ -88,6 +88,13 @@ docker compose down
 - **Local admin:** signs you in as `staff@localhost` without Access, and only on `localhost`. `dev.sh` blanks the
   real Access settings from `wrangler.admin.toml` for it.
 - **Third Worker on port 8789:** an admin set up as deployed, which the tests check refuses everything.
+- **Google Calendar, locally:** `dev.sh` writes a throwaway service-account key into the git-ignored
+  `.dev.vars`, pointing at a stand-in for Google on port 8092 that only the calendar tests start
+  (`tests/admin/gcal.spec.ts`). Otherwise syncing just fails quietly. `SYNC_INLINE=1` there makes the
+  sync finish before each answer: the local servers share one SQLite file, and background work
+  overlapping the next request makes it report "locked". Deployed, it runs in the background.
+- **The tests use up days:** each run takes about 45 untouched days from the next six months. After
+  three or so runs in a row, delete `.state/` and restart.
 
 Typecheck and unit tests:
 
@@ -140,6 +147,32 @@ Needs a Cloudflare API token allowed to edit Workers and D1, as `CLOUDFLARE_API_
 3. Set the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY`.
 
 Without the bot check, anyone could fill the trial's times with fake bookings.
+
+**Google Calendar (the staff's shared calendar).** The booking system writes one event per start
+time with bookings (visits, languages, guides, guests) into a shared Google Workspace calendar,
+within seconds of each change. It signs in as a Google Cloud *service account*: a robot identity with
+no mailbox and no Workspace licence, which can only change the calendar shared with it. Code:
+`src/gcal.ts` (the only Google-specific part, web-standard `fetch` and Web Crypto) and
+`src/calendar-sync.ts` (what goes in the calendar; only changes are sent, remembered in `gcal_events`).
+1. In Google Cloud (console.cloud.google.com, with the Workspace account), create a project, e.g.
+   `tenutaroveglia-prenota`, and enable the **Google Calendar API**.
+2. IAM & Admin → Service accounts → Create, e.g. `prenota`. No roles needed. Then Keys → Add key →
+   JSON: a file downloads. Keep it private and delete it once stored in step 5.
+3. In Google Calendar, signed in as the shared visits account: create a calendar "Visite – Tenuta
+   Roveglia". Share it with the staff, and with the service account's address
+   (`prenota@<project>.iam.gserviceaccount.com`) with **Make changes to events**.
+4. Copy its **Calendar ID** (Settings → Integrate calendar) into `GCAL_CALENDAR_ID` in both
+   `wrangler.toml` and `wrangler.admin.toml`.
+5. Store the key in both Workers (each asks for the value; paste the whole JSON file's contents):
+   `npx wrangler secret put GCAL_SERVICE_ACCOUNT` and
+   `npx wrangler secret put GCAL_SERVICE_ACCOUNT -c wrangler.admin.toml`
+6. Deploy, then on the staff pages: Impostazioni → Calendario Google → **Sincronizza ora**, which
+   sends every future visit and shows any problem.
+
+If Google is unreachable, bookings still go through; the problem is shown under Impostazioni, and
+"Sincronizza ora" catches up. **Later**, to invite each guide to their own visits: a Workspace admin
+allows the service account to act as the visits account for calendar events only (domain-wide
+delegation, scope `https://www.googleapis.com/auth/calendar.events`).
 
 **Backups:** D1 Time Travel can restore the database to any minute in the last 30 days on the paid
 plan, or 7 days on the free plan: `npx wrangler d1 time-travel restore prenota-test --timestamp=…`.

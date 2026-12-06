@@ -21,5 +21,9 @@ enabled = true
 
 # Secrets, set with `wrangler secret put` (never in this file):
 #   TURNSTILE_SECRET_KEY   Turnstile bot check (with TURNSTILE_SITE_KEY below)
-# [vars]
+#   GCAL_SERVICE_ACCOUNT   the Google service account's JSON key (README.md, "Google Calendar")
+[vars]
 # TURNSTILE_SITE_KEY = "..."
+# The staff's shared Google calendar; empty: not connected. Same in wrangler.admin.toml.
+GCAL_CALENDAR_ID = ""
+STAFF_URL = "https://prenota-admin-test.tenutaroveglia.workers.dev"   # linked from the calendar events

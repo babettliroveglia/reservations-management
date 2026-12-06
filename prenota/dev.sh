@@ -8,6 +8,23 @@ set -e
 cd "$(dirname "$0")"
 [ -d node_modules/wrangler ] || npm ci --no-audit --no-fund
 npx wrangler d1 migrations apply prenota-test --local --persist-to .state
+# The Google calendar, locally: a throwaway key, and a stand-in for Google on port 8092 that the tests
+# start (tests/admin/gcal.spec.ts). Without it running, syncing just records an error. .dev.vars is git-ignored.
+if ! grep -q '^GCAL_SERVICE_ACCOUNT=' .dev.vars 2>/dev/null; then
+  node -e "
+    const { generateKeyPairSync } = require('node:crypto');
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    const account = { client_email: 'prenota@local.invalid', private_key: privateKey.replace(/\\n/g, '') };
+    console.log([
+      \"GCAL_SERVICE_ACCOUNT='\" + JSON.stringify(account) + \"'\",
+      'GCAL_CALENDAR_ID=test-calendar@local.invalid',
+      'GCAL_API_BASE=http://127.0.0.1:8092/calendar/v3',
+      'GCAL_TOKEN_URL=http://127.0.0.1:8092/token',
+      'STAFF_URL=http://localhost:8788',
+      'SYNC_INLINE=1',
+    ].join('\\n'));
+  " >> .dev.vars
+fi
 npx wrangler dev --ip 0.0.0.0 --port 8787 --inspector-port 9229 --persist-to .state --show-interactive-dev-session=false &
 # The three share one local database: starting them together can fail with SQLITE_BUSY, so each waits
 # for the one before it to answer.
