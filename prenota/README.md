@@ -28,7 +28,10 @@ D1 database    prenota-test        tastings, settings, closures, bookings (migra
 - Each tasting has its own party size: 1–10 adults, or 4–8 adults for the Sfumature tastings.
 - 13–17 year olds pay half price and under-13s are free. The Sfumature tastings are adults only, because the website gives no young people's price for them (**to confirm**).
 - Payment is at the winery.
-- Capacity is shared by all tastings at the same start time, counting everyone, children included. It's set to **20 people per start time as a placeholder**; change it in the admin.
+- **Guides.** Each guide who is free at a start time can lead one visit, in one language they speak. Bookings in the same language share a visit, up to **14 people per visit** (all tastings together, children included; a setting). A time is offered in a language only while a free guide speaks it, and not at all if no guide is free. Guides are matched to visits so that as many languages as possible stay open (`src/guides.ts`): with one guide for Italian and English and another for Italian and German, all three are offered until, say, an Italian and an English booking take both guides.
+- Each person sets the languages they lead visits in, their usual week, and exceptions (days off, an extra time) in the admin's **Disponibilità** tab. When availability changes and a visit is left without a guide, the admin shows a warning until staff move or cancel those bookings.
+- **Admins** (the `ADMIN_EMAILS` secret on the admin Worker, not in the repo) change the settings and everyone's availability; others change only their own.
+- Online, a booking can have at most **10 people** (all ages); larger groups are asked to get in touch, and staff can enter them. Guests can book **until an hour before the start**, the same day too. Both are settings in the admin.
 
 **No double bookings.** A booking is saved by one SQL statement that inserts it only if the time still has
 room. D1 runs a database's statements one at a time, so two guests can't both take the last places. The
@@ -55,6 +58,7 @@ link. Texts are in `public/i18n.js`, with the tastings' descriptions; the API gi
 closing days' names in the language the pages ask for (`src/i18n.ts`). Tasting names stay as they are.
 
 **Staff admin.** Staff can:
+- set their languages, usual week and exceptions, and see visits left without a guide,
 - see bookings by day and time, search them, and open one to see all its details, including the guest's link,
 - see a month at a glance in the **Calendario** tab: each day shows guests booked against places at each start
   time, shaded darker as it fills, with full times and closed days (and why) marked in words too. Clicking a day
@@ -64,7 +68,7 @@ closing days' names in the language the pages ask for (`src/i18n.ts`). Tasting n
 - add bookings taken by phone or in person, with just an email or just a phone number,
 - cancel bookings,
 - close extra days, with a warning if the day already has bookings,
-- change the start times, the capacity and how far ahead guests can book.
+- change the start times, the capacity, how far ahead guests can book, the largest group that can book online, and how long before the start online booking closes.
 
 It's a separate Worker so that Cloudflare Access can protect all of it, on its `workers.dev` address,
 while the booking pages stay public. The admin Worker also checks Access's signed token itself.
@@ -126,8 +130,9 @@ Needs a Cloudflare API token allowed to edit Workers and D1, as `CLOUDFLARE_API_
 **Staff login (Cloudflare Access).**
 1. In the Cloudflare dashboard, open Workers & Pages → `prenota-admin-test` → Settings → Domains & Routes, and enable Cloudflare Access for its `workers.dev` address.
 2. Choose who may sign in: the staff's email addresses.
-3. Copy the team domain (`<team>.cloudflareaccess.com`) and the application's AUD tag into `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.admin.toml`, and the booking Worker's address into `PUBLIC_URL` (so the admin shows guests' links).
-4. Deploy again.
+3. Set the admins: `npx wrangler secret put ADMIN_EMAILS -c wrangler.admin.toml` (comma-separated emails).
+4. Copy the team domain (`<team>.cloudflareaccess.com`) and the application's AUD tag into `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.admin.toml`, and the booking Worker's address into `PUBLIC_URL` (so the admin shows guests' links).
+5. Deploy again.
 
 **Bot check (Turnstile), optional for the trial.**
 1. Create a Turnstile widget for the booking Worker's address.

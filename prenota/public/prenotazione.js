@@ -7,6 +7,7 @@
   const { t, locale, withLang, headers } = window.I18N;
   const euro = cents => (cents / 100).toLocaleString(locale, { style: 'currency', currency: 'EUR', minimumFractionDigits: cents % 100 ? 2 : 0 });
   const longDate = d => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const languageName = code => { try { return (new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code).replace(/^\p{L}/u, c => c.toUpperCase()); } catch { return code; } };
   const el = (tag, attrs = {}, text) => { const e = Object.assign(document.createElement(tag), attrs); if (text != null) e.textContent = text; return e; };
 
   // The link without "nuova", so a reload doesn't show "booking confirmed" again.
@@ -27,7 +28,7 @@
     if (b.children) people.push(t(b.children === 1 ? 'child' : 'childrenN', { n: b.children }));
     const dl = el('dl', { className: 'summary' });
     for (const [k, v] of [
-      [t('tasting'), b.tasting], [t('day'), longDate(b.date)], [t('time'), b.time], [t('people'), people.join(', ')],
+      [t('tasting'), b.tasting], [t('visitLanguage'), languageName(b.language)], [t('day'), longDate(b.date)], [t('time'), b.time], [t('people'), people.join(', ')],
       [t('totalLabel'), t('payAtWinery', { price: euro(b.price_cents) })], [t('name'), b.name], [t('email'), b.email], [t('phone'), b.phone],
       ...(b.notes ? [[t('notesLabel'), b.notes]] : []),
     ]) { dl.appendChild(el('dt', {}, k)); dl.appendChild(el('dd', {}, v)); }

@@ -9,6 +9,8 @@ export const ADMIN_URL = process.env.ADMIN_URL ?? 'http://localhost:8788';
 /** An admin Worker set up as deployed (Access required), which must refuse everything. */
 export const LOCKED_ADMIN_URL = process.env.LOCKED_ADMIN_URL ?? 'http://localhost:8789';
 export const IS_LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(BASE_URL);
+/** The standing test guide (tests/global-setup.ts). */
+export const TEST_GUIDE = 'guida.prova@example.invalid';
 
 export const today = () => nowInItaly().date;
 export { addDays };
@@ -50,11 +52,13 @@ export async function slotCapacity(request: APIRequestContext): Promise<number> 
  */
 export async function emptyDay(request: APIRequestContext, minDaysAhead = 3): Promise<string> {
   const capacity = await slotCapacity(request);
+  const { slotTimes } = await (await request.get(`${ADMIN_URL}/api/settings`)).json() as { slotTimes: string[] };
   let from = addDays(today(), minDaysAhead);
   for (let page = 0; page < 6; page++) {
     const res = await request.get(`${BASE_URL}/api/availability?from=${from}&days=31`);
     const { days } = (await res.json()) as { days: { date: string; closed: string | null; slots: { available: number }[] }[] };
-    const day = days.find(d => !d.closed && d.slots.length && d.slots.every(s => s.available === capacity));
+    // Every start time offered (a day set up for the guide tests offers only some), all with every place free.
+    const day = days.find(d => !d.closed && d.slots.length === slotTimes.length && d.slots.every(s => s.available === capacity));
     if (day) return day.date;
     from = addDays(from, 31);
   }

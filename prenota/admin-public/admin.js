@@ -4,6 +4,8 @@
   const el = (tag, attrs = {}, text) => { const e = Object.assign(document.createElement(tag), attrs); if (text != null) e.textContent = text; return e; };
   const euro = cents => (cents / 100).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
   const longDate = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const langName = code => { try { return (new Intl.DisplayNames(['it'], { type: 'language' }).of(code) ?? code).replace(/^\p{L}/u, c => c.toUpperCase()); } catch { return code; } };
+  const langTag = code => el('span', { className: 'lang-tag', title: langName(code) }, code.toUpperCase());
   const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
   async function api(path, method = 'GET', body) {
@@ -21,7 +23,7 @@
   }
 
   // Tabs
-  const TABS = ['bookings', 'calendar', 'closures', 'settings'];
+  const TABS = ['bookings', 'calendar', 'availability', 'closures', 'settings'];
   for (const name of TABS) {
     $(`tab-${name}`).addEventListener('click', () => {
       for (const other of TABS) {
@@ -29,6 +31,7 @@
         $(`panel-${other}`).hidden = other !== name;
       }
       if (name === 'calendar') loadCalendar();
+      if (name === 'availability') loadAvailability();
       if (name === 'closures') loadClosures();
       if (name === 'settings') loadSettings();
     });
@@ -83,7 +86,7 @@
         open.addEventListener('click', () => showBooking(b.id));
         nameCell.appendChild(open);
         tr.appendChild(nameCell);
-        for (const v of [b.tasting_name, people(b), [b.email, b.phone].filter(Boolean).join('\n'), b.notes, euro(b.price_cents)]) {
+        for (const v of [`${b.language.toUpperCase()} · ${b.tasting_name}`, people(b), [b.email, b.phone].filter(Boolean).join('\n'), b.notes, euro(b.price_cents)]) {
           tr.appendChild(el('td', { style: 'white-space:pre-line' }, v));
         }
         const actions = el('td');
@@ -122,7 +125,7 @@
   const dialog = $('booking-dialog');
   $('dialog-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
-    if (dialog.dataset.changed === '1') { if ($('panel-calendar').hidden) loadBookings(); else loadCalendar(); }
+    if (dialog.dataset.changed === '1') { if ($('panel-calendar').hidden) loadBookings(); else loadCalendar(); loadProblems(); }
     dialog.dataset.changed = '';
   });
 
@@ -140,6 +143,7 @@
     const dl = el('dl', { className: 'details' });
     const row = (label, value) => { if (value == null || value === '') return; dl.appendChild(el('dt', {}, label)); const dd = el('dd'); if (value instanceof Node) dd.appendChild(value); else dd.textContent = value; dl.appendChild(dd); };
     row('Degustazione', b.tasting_name);
+    row('Lingua della visita', langName(b.language));
     row('Quando', `${longDate(b.date)}, ore ${b.time}`);
     row('Ospiti', peopleLong(b));
     row('Totale', `${euro(b.price_cents)} · da pagare in cantina`);
@@ -211,6 +215,9 @@
     $('f-tasting').innerHTML = '';
     for (const t of state.me.tastings) $('f-tasting').add(new Option(`${t.name} (${euro(t.price_adult_cents)})`, t.id));
     $('f-tasting').value = b ? b.tasting_id : state.me.tastings[0].id;
+    $('f-language').innerHTML = '';
+    for (const code of state.me.languages) $('f-language').add(new Option(langName(code), code));
+    $('f-language').value = b ? b.language : 'it';
     $('f-date').value = b ? b.date : date;
     $('f-date').min = b && b.date < state.me.today ? b.date : state.me.today;
     fillTimes(b?.time);
@@ -247,6 +254,7 @@
     let data;
     try { data = await api(`/api/calendar?from=${from}&to=${to}`); } catch (err) { box.textContent = err.message; return; }
     cal.capacity = data.capacity;
+    cal.days = data.days;
     const table = el('table', { className: 'cal' });
     table.innerHTML = `<thead><tr>${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(d => `<th scope="col">${d}</th>`).join('')}</tr></thead>`;
     const tbody = el('tbody');
@@ -275,18 +283,25 @@
     btn.appendChild(el('span', { className: 'cal-num' }, String(Number(day.date.slice(8)))));
     const said = [longDate(day.date)];
     if (day.closed) { btn.appendChild(el('span', { className: 'cal-closed' }, day.closed)); said.push(`chiuso: ${day.closed}`); }
-    let guests = 0, bookings = 0;
+    let guests = 0, bookings = 0, places = 0;
     for (const s of day.slots) {
-      guests += s.guests; bookings += s.bookings;
-      const full = s.guests >= cal.capacity;
-      const line = el('span', { className: `cal-slot ${level(s.guests, cal.capacity)}` });
-      line.append(el('span', {}, s.time), el('span', {}, full ? `pieno ${s.guests}/${cal.capacity}` : `${s.guests}/${cal.capacity}`));
-      btn.appendChild(line);
-      said.push(`${s.time}: ${s.guests} ospiti su ${cal.capacity}${full ? ', pieno' : ''}`);
+      guests += s.guests; bookings += s.bookings; places += cal.capacity * s.guides.length;
+      btn.appendChild(el('span', { className: 'cal-time cal-slot-line' }, s.time));
+      const parts = [`${s.time}:`];
+      for (const v of s.visits) {
+        const line = el('span', { className: `cal-visit cal-slot ${v.guide ? level(v.guests, cal.capacity) : 'none'}` });
+        line.append(el('span', {}, `${v.language.toUpperCase()}${v.guide ? '' : ' ⚠'}`), el('span', {}, `${v.guests}/${cal.capacity}`));
+        btn.appendChild(line);
+        parts.push(`visita in ${langName(v.language)}, ${v.guests} ospiti su ${cal.capacity}${v.guide ? '' : ', senza guida'}`);
+      }
+      const free = s.guides.length - (s.visits.length - s.unassigned);
+      if (!day.closed && free > 0) btn.appendChild(el('span', { className: 'cal-guides cal-slot-line' }, free === 1 ? '1 guida libera' : `${free} guide libere`));
+      if (!day.closed && !s.guides.length && !s.visits.length) btn.appendChild(el('span', { className: 'cal-guides cal-slot-line' }, 'nessuna guida'));
+      parts.push(s.guides.length ? `${free} ${free === 1 ? 'guida libera' : 'guide libere'}` : 'nessuna guida');
+      said.push(parts.join(' '));
     }
     // On a phone only the day's total shows: guests / places at all its times.
-    const places = cal.capacity * day.slots.length;
-    if (day.slots.length) btn.appendChild(el('span', { className: `cal-total cal-slot ${level(guests, places)}` }, `${guests}/${places}`));
+    if (day.slots.length) btn.appendChild(el('span', { className: `cal-total cal-slot ${places ? level(guests, places) : ''}` }, places ? `${guests}/${places}` : '–'));
     said.push(bookings === 1 ? '1 prenotazione' : `${bookings} prenotazioni`);
     btn.setAttribute('aria-label', said.join('; '));
     btn.addEventListener('click', () => {
@@ -305,30 +320,39 @@
     let bookings;
     try { ({ bookings } = await api(`/api/bookings?from=${date}&to=${date}`)); } catch (err) { box.textContent = err.message; return; }
     bookings = bookings.filter(b => b.status === 'confirmed');
+    const day = cal.days?.find(d => d.date === date);
     box.appendChild(el('h2', {}, longDate(date)));
     if (date >= state.me.today) {
       const add = el('button', { type: 'button', className: 'secondary' }, '+ Nuova prenotazione in questo giorno');
       add.addEventListener('click', () => editBooking(null, date));
       box.appendChild(add);
     }
-    if (!bookings.length) { box.appendChild(el('p', { className: 'empty' }, 'Nessuna prenotazione.')); return; }
-    const byTime = new Map();
-    for (const b of bookings) { if (!byTime.has(b.time)) byTime.set(b.time, []); byTime.get(b.time).push(b); }
-    for (const [time, list] of byTime) {
-      const guests = list.reduce((n, b) => n + b.guests, 0);
-      box.appendChild(el('p', { className: 'slot-head' }, `${time} · ${guests} ospiti su ${cal.capacity}`));
-      const ul = el('ul');
-      for (const b of list) {
-        const li = el('li');
-        const open = el('button', { type: 'button', className: 'open', title: 'Apri la prenotazione' }, b.name);
-        open.addEventListener('click', () => showBooking(b.id));
-        li.append(open, el('span', {}, b.tasting_name), el('span', {}, people(b)));
-        const contact = [b.phone, b.email].filter(Boolean).join(' · ');
-        if (contact) li.appendChild(el('span', { className: 'muted' }, contact));
-        if (b.notes) li.appendChild(el('span', { className: 'muted' }, b.notes));
-        ul.appendChild(li);
+    const slots = day?.slots ?? [];
+    if (!bookings.length && !slots.some(s => s.guides.length)) { box.appendChild(el('p', { className: 'empty' }, 'Nessuna prenotazione e nessuna guida disponibile.')); return; }
+    for (const s of slots) {
+      if (!s.visits.length && !s.guides.length) continue;
+      const guideList = s.guides.map(g => `${g.name} (${g.languages.map(l => l.toUpperCase()).join(', ')})`).join(', ');
+      box.appendChild(el('p', { className: 'slot-head' }, `${s.time} · ${s.guests} ospiti · guide disponibili: ${guideList || 'nessuna'}`));
+      for (const v of s.visits) {
+        const head = el('p', { className: 'visit-head' });
+        head.append(langTag(v.language), `Visita in ${langName(v.language)} · ${v.guests} ospiti su ${cal.capacity} · `);
+        head.appendChild(v.guide ? el('span', {}, `guida: ${v.guideName}`) : el('span', { className: 'warning' }, '⚠ nessuna guida libera che parli questa lingua: spostare o annullare'));
+        box.appendChild(head);
+        const ul = el('ul');
+        for (const b of bookings.filter(b => v.bookingIds.includes(b.id))) {
+          const li = el('li');
+          const open = el('button', { type: 'button', className: 'open', title: 'Apri la prenotazione' }, b.name);
+          open.addEventListener('click', () => showBooking(b.id));
+          li.append(open, el('span', {}, b.tasting_name), el('span', {}, people(b)));
+          const contact = [b.phone, b.email].filter(Boolean).join(' · ');
+          if (contact) li.appendChild(el('span', { className: 'muted' }, contact));
+          if (b.notes) li.appendChild(el('span', { className: 'muted' }, b.notes));
+          ul.appendChild(li);
+        }
+        box.appendChild(ul);
       }
-      box.appendChild(ul);
+      const offered = Object.entries(s.offer).filter(([, n]) => n > 0).map(([l, n]) => `${l.toUpperCase()} ${n}`);
+      if (offered.length) box.appendChild(el('p', { className: 'hint' }, `Ancora prenotabile: ${offered.join(' · ')} posti`));
     }
   }
 
@@ -340,7 +364,7 @@
     e.preventDefault();
     message('form-message', '');
     const body = {
-      tasting: $('f-tasting').value, date: $('f-date').value, time: $('f-time').value,
+      tasting: $('f-tasting').value, language: $('f-language').value, date: $('f-date').value, time: $('f-time').value,
       adults: Number($('f-adults').value) || 0, teens: Number($('f-teens').value) || 0, children: Number($('f-children').value) || 0,
       name: $('f-name').value, email: $('f-email').value, phone: $('f-phone').value, notes: $('f-notes').value,
     };
@@ -395,6 +419,8 @@
       $('slot-times').value = s.slotTimes.join(', ');
       $('slot-capacity').value = s.slotCapacity;
       $('horizon-days').value = s.horizonDays;
+      $('max-party').value = s.maxParty;
+      $('notice-minutes').value = s.noticeMinutes;
     } catch (err) { message('settings-message', err.message, 'error'); }
   }
 
@@ -405,6 +431,8 @@
         slotTimes: $('slot-times').value.split(',').map(t => t.trim()).filter(Boolean),
         slotCapacity: Number($('slot-capacity').value),
         horizonDays: Number($('horizon-days').value),
+        maxParty: Number($('max-party').value),
+        noticeMinutes: Number($('notice-minutes').value),
       });
       message('settings-message', 'Impostazioni salvate.', 'ok');
       loadSettings();
@@ -412,11 +440,150 @@
     } catch (err) { message('settings-message', err.message, 'error'); }
   });
 
+  // Visits left without a guide: shown above every tab until someone sorts them out.
+  async function loadProblems() {
+    const box = $('problems');
+    let list;
+    try { ({ withoutGuide: list } = await api('/api/problems')); } catch { return; }
+    box.innerHTML = '';
+    if (!list.length) return;
+    const p = el('p', { className: 'msg error' });
+    const what = list.slice(0, 5).map(v => `${longDate(v.date)} ${v.time}, ${langName(v.language)} (${v.guests} ospiti)`).join('; ');
+    p.append(`⚠ ${list.length === 1 ? '1 visita è' : `${list.length} visite sono`} senza guida: ${what}${list.length > 5 ? '…' : ''}. Spostate o annullate le prenotazioni, o trovate una guida.`);
+    const go = el('button', { type: 'button', className: 'secondary' }, 'Vedi nel calendario');
+    go.addEventListener('click', () => { cal.month = list[0].date.slice(0, 7); cal.selected = list[0].date; $('tab-calendar').click(); });
+    p.appendChild(go);
+    box.appendChild(p);
+  }
+
+  // Availability: languages, usual week and exceptions, for oneself or (admins) anyone.
+  const WEEKDAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
+  const av = { email: '', person: null };
+
+  async function loadAvailability() {
+    $('person-pick').hidden = !state.me.admin;
+    $('p-active-label').hidden = !state.me.admin;
+    if (!av.email) av.email = state.me.email;
+    if (state.me.admin) {
+      const { staff } = await api('/api/staff');
+      $('person').innerHTML = '';
+      for (const p of staff) $('person').add(new Option(`${p.name || p.email}${p.name ? ` (${p.email})` : ''}${p.active ? '' : ' · non attiva'}`, p.email));
+      $('person').value = av.email;
+    }
+    await loadPerson();
+  }
+
+  async function loadPerson() {
+    message('availability-message', '');
+    let p;
+    try { p = await api(`/api/staff/${encodeURIComponent(av.email)}`); } catch (err) { message('availability-message', err.message, 'error'); return; }
+    av.person = p;
+    $('p-name').value = p.name;
+    $('p-active').checked = p.active;
+    const langs = $('p-languages');
+    langs.innerHTML = '';
+    for (const code of state.me.languages) {
+      const label = el('label');
+      label.append(el('input', { type: 'checkbox', value: code, checked: p.languages.includes(code) }), langName(code));
+      langs.appendChild(label);
+    }
+    const times = state.me.slotTimes;
+    const table = $('weekly');
+    table.innerHTML = '';
+    const head = el('tr');
+    head.append(el('th', { scope: 'col' }, 'Giorno'), ...times.map(t => el('th', { scope: 'col' }, t)));
+    const thead = el('thead'); thead.appendChild(head); table.appendChild(thead);
+    const tbody = el('tbody');
+    WEEKDAYS.forEach((name, i) => {
+      const tr = el('tr');
+      tr.appendChild(el('th', { scope: 'row' }, name));
+      for (const time of times) {
+        const td = el('td'); const label = el('label');
+        const box = el('input', { type: 'checkbox', checked: p.weekly.some(w => w.weekday === i + 1 && w.time === time) });
+        box.dataset.weekday = String(i + 1); box.dataset.time = time;
+        box.setAttribute('aria-label', `${name} ${time}`);
+        label.appendChild(box); td.appendChild(label); tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    $('x-time').innerHTML = '';
+    $('x-time').add(new Option('Tutto il giorno', ''));
+    for (const t of times) $('x-time').add(new Option(t, t));
+    $('x-date').min = state.me.today;
+    renderExceptions(p.exceptions);
+  }
+
+  function renderExceptions(list) {
+    const ul = $('exceptions');
+    ul.innerHTML = '';
+    if (!list.length) { ul.appendChild(el('li', { className: 'empty' }, 'Nessuna eccezione in programma.')); return; }
+    for (const x of list) {
+      const li = el('li');
+      li.appendChild(el('span', {}, `${longDate(x.date)}, ${x.time || 'tutto il giorno'}: ${x.available ? 'disponibile' : 'non disponibile'}${x.note ? ` — ${x.note}` : ''}`));
+      const remove = el('button', { type: 'button', className: 'link' }, 'Togli');
+      remove.addEventListener('click', async () => {
+        try { const r = await api(`/api/staff/${encodeURIComponent(av.email)}/exceptions`, 'DELETE', { date: x.date, time: x.time }); renderExceptions(r.exceptions); loadProblems(); }
+        catch (err) { message('availability-message', err.message, 'error'); }
+      });
+      li.appendChild(remove);
+      ul.appendChild(li);
+    }
+  }
+
+  $('person').addEventListener('change', () => { av.email = $('person').value; loadPerson(); });
+  $('add-person').addEventListener('click', () => { $('add-person-form').hidden = !$('add-person-form').hidden; $('new-email').focus(); });
+  $('add-person-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const p = await api(`/api/staff/${encodeURIComponent($('new-email').value.trim().toLowerCase())}`, 'PUT', { name: $('new-name').value, languages: [], active: true });
+      av.email = p.email;
+      $('add-person-form').reset(); $('add-person-form').hidden = true;
+      await loadAvailability();
+      message('availability-message', 'Persona aggiunta: scegliete le lingue e la settimana tipo.', 'ok');
+    } catch (err) { message('availability-message', err.message, 'error'); }
+  });
+  $('person-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api(`/api/staff/${encodeURIComponent(av.email)}`, 'PUT', {
+        name: $('p-name').value,
+        languages: [...$('p-languages').querySelectorAll('input:checked')].map(i => i.value),
+        ...(state.me.admin ? { active: $('p-active').checked } : {}),
+      });
+      if (state.me.admin) await loadAvailability();
+      message('availability-message', 'Salvato.', 'ok');
+      loadProblems();
+    } catch (err) { message('availability-message', err.message, 'error'); }
+  });
+  $('weekly-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const slots = [...$('weekly').querySelectorAll('input:checked')].map(i => ({ weekday: Number(i.dataset.weekday), time: i.dataset.time }));
+    try {
+      await api(`/api/staff/${encodeURIComponent(av.email)}/weekly`, 'PUT', { slots });
+      message('availability-message', 'Settimana tipo salvata.', 'ok');
+      loadProblems();
+    } catch (err) { message('availability-message', err.message, 'error'); }
+  });
+  $('exception-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const r = await api(`/api/staff/${encodeURIComponent(av.email)}/exceptions`, 'PUT', {
+        date: $('x-date').value, time: $('x-time').value, available: $('x-available').value === '1', note: $('x-note').value,
+      });
+      renderExceptions(r.exceptions);
+      $('exception-form').reset();
+      message('availability-message', 'Eccezione aggiunta.', 'ok');
+      loadProblems();
+    } catch (err) { message('availability-message', err.message, 'error'); }
+  });
+
   async function start() {
     try {
       const me = await api('/api/me');
       state.me = me;
       $('me').textContent = me.email;
+      $('tab-settings').hidden = !me.admin;
       $('from').value = me.today;
       $('to').value = addDays(me.today, 30);
     } catch (err) { $('bookings').textContent = err.message; return; }
@@ -424,6 +591,7 @@
     $('show-cancelled').addEventListener('change', renderBookings);
     $('search').addEventListener('input', renderBookings);
     loadBookings();
+    loadProblems();
   }
   start();
 })();

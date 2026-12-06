@@ -9,7 +9,8 @@
   const DOW = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i)).toLocaleDateString(locale, { weekday: 'short', timeZone: 'UTC' }).replace('.', ''));
   const longDate = d => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-  const state = { config: null, tasting: null, month: null, days: new Map(), date: null, time: null, turnstileToken: null };
+  const state = { config: null, tasting: null, visit: null, month: null, days: new Map(), date: null, time: null, turnstileToken: null };
+  const languageName = code => { try { return (new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code).replace(/^\p{L}/u, c => c.toUpperCase()); } catch { return code; } };
 
   async function api(path, options) {
     const res = await fetch(path, { ...options, headers: { ...window.I18N.headers, ...options?.headers } });
@@ -32,6 +33,7 @@
     children: state.tasting?.teen_discount_pct == null ? 0 : Number($('children').value) || 0,
   });
   const guests = () => { const p = party(); return p.adults + p.teens + p.children; };
+  const tooMany = () => guests() > (state.config.maxParty ?? Infinity);
 
   function price() {
     const t = state.tasting, p = party();
@@ -82,6 +84,8 @@
   // 2. Party
   function partyChanged() {
     $('total').innerHTML = t('total', { price: euro(price()) });
+    $('party-limit').hidden = !tooMany();
+    $('party-limit').textContent = tooMany() ? t('tooMany', { n: state.config.maxParty }) : '';
     renderCalendar();
     if (state.date) renderTimes();
   }
@@ -93,7 +97,7 @@
     const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     renderCalendar();
     try {
-      const { days: list } = await api(`/api/availability?from=${first}&days=${days}`);
+      const { days: list } = await api(`/api/availability?from=${first}&days=${days}&visit=${state.visit}`);
       for (const d of list) state.days.set(d.date, d);
     } catch (err) {
       $('calendar').textContent = err.message;
@@ -106,8 +110,9 @@
     const d = state.days.get(date);
     if (!d) return { ok: false, label: t('unavailable') };
     if (d.closed) return { ok: false, label: t('closed', { reason: d.closed }) };
+    if (tooMany()) return { ok: false, label: t('tooManyDay') };
     const best = Math.max(0, ...d.slots.map(s => s.available));
-    if (best === 0) return { ok: false, label: t('unavailable') };
+    if (!d.slots.length || best === 0) return { ok: false, label: t('unavailable') };
     if (best < guests()) return { ok: false, label: t('tooFewFor', { n: guests() }) };
     return { ok: true, label: t('available') };
   }
@@ -197,7 +202,7 @@
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          tasting: state.tasting.id, date: state.date, time: state.time, ...party(),
+          tasting: state.tasting.id, date: state.date, time: state.time, language: state.visit, ...party(),
           name: $('name').value, email: $('email').value, phone: $('phone').value, notes: $('notes').value,
           privacy: true, turnstileToken: state.turnstileToken,
         }),
@@ -233,6 +238,19 @@
     }
     renderTastings();
     for (const id of ['adults', 'teens', 'children']) $(id).addEventListener('change', partyChanged);
+    // The language of the visit: the page's language if a guide speaks it, else the first offered.
+    const langs = state.config.languages ?? [];
+    $('no-visits').hidden = langs.length > 0;
+    state.visit = langs.includes(window.I18N.lang) ? window.I18N.lang : langs[0] ?? 'it';
+    for (const code of langs) $('visit-language').add(new Option(languageName(code), code));
+    $('visit-language').value = state.visit;
+    $('visit-language').disabled = !langs.length;
+    $('visit-language').addEventListener('change', () => {
+      state.visit = $('visit-language').value;
+      state.days.clear(); state.date = null; state.time = null;
+      renderTimes();
+      loadMonth(state.month.year, state.month.month);
+    });
     $('prev-month').addEventListener('click', () => { const { year, month } = state.month; loadMonth(month ? year : year - 1, month ? month - 1 : 11); });
     $('next-month').addEventListener('click', () => { const { year, month } = state.month; loadMonth(month === 11 ? year + 1 : year, (month + 1) % 12); });
     $('booking').addEventListener('submit', submit);

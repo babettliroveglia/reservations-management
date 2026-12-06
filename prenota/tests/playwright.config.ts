@@ -9,6 +9,7 @@ const RUN_DIR = `reports/runs/${process.env.TEST_RUN_STAMP}`;
 export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.ts$/,
+  globalSetup: './global-setup.ts',
   outputDir: './test-results',
   timeout: 30_000,
   expect: { timeout: 10_000 },

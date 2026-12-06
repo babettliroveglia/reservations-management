@@ -16,10 +16,12 @@
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" id="tab-bookings" aria-selected="true" aria-controls="panel-bookings">Prenotazioni</button>
     <button type="button" role="tab" id="tab-calendar" aria-selected="false" aria-controls="panel-calendar">Calendario</button>
+    <button type="button" role="tab" id="tab-availability" aria-selected="false" aria-controls="panel-availability">Disponibilità</button>
     <button type="button" role="tab" id="tab-closures" aria-selected="false" aria-controls="panel-closures">Chiusure</button>
     <button type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings">Impostazioni</button>
   </nav>
   <main>
+    <div id="problems" role="status"></div>
     <section id="panel-bookings" role="tabpanel" aria-labelledby="tab-bookings">
       <form class="row" id="range">
         <label>Dal <input type="date" id="from" required></label>
@@ -44,6 +46,45 @@
       <section id="cal-day" aria-live="polite"></section>
     </section>
 
+    <section id="panel-availability" role="tabpanel" aria-labelledby="tab-availability" hidden>
+      <div class="row" id="person-pick" hidden>
+        <label>Persona <select id="person"></select></label>
+        <button type="button" class="secondary" id="add-person">+ Aggiungi persona</button>
+      </div>
+      <form class="row" id="add-person-form" hidden>
+        <label>Email <input type="email" id="new-email" required maxlength="200"></label>
+        <label>Nome <input type="text" id="new-name" maxlength="80"></label>
+        <button type="submit">Aggiungi</button>
+        <p class="hint">Per entrare nelle pagine del personale, l'email va aggiunta anche alla regola "Prenota staff" di Cloudflare Access.</p>
+      </form>
+
+      <form id="person-form" class="stack">
+        <label>Nome <input type="text" id="p-name" maxlength="80"></label>
+        <fieldset class="languages"><legend>Lingue in cui guida le visite</legend><div id="p-languages"></div></fieldset>
+        <label class="inline" id="p-active-label"><input type="checkbox" id="p-active"> Attiva (può guidare visite)</label>
+        <button type="submit">Salva</button>
+      </form>
+
+      <h2 class="section">Settimana tipo</h2>
+      <p class="hint">Gli orari in cui di solito è disponibile per guidare una visita.</p>
+      <form id="weekly-form">
+        <div class="table-wrap"><table id="weekly"></table></div>
+        <button type="submit">Salva la settimana</button>
+      </form>
+
+      <h2 class="section">Eccezioni</h2>
+      <p class="hint">Giorni diversi dal solito: ferie, malattia, o un orario in più.</p>
+      <form class="row" id="exception-form">
+        <label>Giorno <input type="date" id="x-date" required></label>
+        <label>Orario <select id="x-time"></select></label>
+        <label>Stato <select id="x-available"><option value="0">Non disponibile</option><option value="1">Disponibile</option></select></label>
+        <label class="grow">Nota <input type="text" id="x-note" maxlength="120" placeholder="es. ferie"></label>
+        <button type="submit">Aggiungi</button>
+      </form>
+      <ul id="exceptions" class="list"></ul>
+      <div id="availability-message" role="status"></div>
+    </section>
+
     <section id="panel-closures" role="tabpanel" aria-labelledby="tab-closures" hidden>
       <p class="hint">Domeniche e festivi sono già chiusi. Qui si aggiungono le altre chiusure (eventi, ferie).</p>
       <form class="row" id="closure-form">
@@ -58,8 +99,10 @@
     <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
       <form id="settings-form" class="stack">
         <label>Orari di inizio <small>separati da virgola</small> <input type="text" id="slot-times" required></label>
-        <label>Posti per orario <small>tutte le degustazioni insieme, bambini compresi</small> <input type="number" id="slot-capacity" min="1" max="500" required></label>
+        <label>Posti per visita <small>per ogni guida: tutte le degustazioni insieme, bambini compresi</small> <input type="number" id="slot-capacity" min="1" max="500" required></label>
         <label>Prenotabile fino a <small>giorni in anticipo</small> <input type="number" id="horizon-days" min="1" max="730" required></label>
+        <label>Persone al massimo per prenotazione online <small>tutte le età; il personale può inserire gruppi più grandi</small> <input type="number" id="max-party" min="1" max="100" required></label>
+        <label>Preavviso per prenotare online <small>minuti prima dell'inizio; anche in giornata</small> <input type="number" id="notice-minutes" min="0" max="2880" step="5" required></label>
         <button type="submit">Salva</button>
       </form>
       <div id="settings-message" role="status"></div>
@@ -73,7 +116,10 @@
     </div>
     <div id="dialog-view"></div>
     <form id="booking-form" class="booking-form" hidden novalidate>
-      <label>Degustazione <select id="f-tasting" required></select></label>
+      <div class="two">
+        <label>Degustazione <select id="f-tasting" required></select></label>
+        <label>Lingua della visita <select id="f-language" required></select></label>
+      </div>
       <div class="two">
         <label>Giorno <input type="date" id="f-date" required></label>
         <label>Orario <select id="f-time" required></select></label>

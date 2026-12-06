@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, closedReason, easter, guests, isEmail, isInFuture, isValidDate, nowInItaly, partyProblem, priceCents,
+  addDays, closedReason, easter, guests, isBookable, isEmail, isInFuture, isValidDate, nowInItaly, partyProblem, priceCents,
   type Tasting,
 } from '../src/rules.ts';
 
@@ -65,6 +65,16 @@ test('dates and times', () => {
   assert.ok(isInFuture('2026-11-23', '15:00', now));
   assert.ok(!isInFuture('2026-11-23', '10:30', now));
   assert.ok(!isInFuture('2026-11-22', '15:00', now));
+});
+
+test('guests can book until the notice period before the start, the same day too', () => {
+  const now = { date: '2026-11-23', time: '12:00' };
+  assert.ok(isBookable('2026-11-23', '13:00', 60, now), 'exactly an hour before');
+  assert.ok(!isBookable('2026-11-23', '12:59', 60, now));
+  assert.ok(isBookable('2026-11-23', '15:00', 60, now), 'same day, later');
+  assert.ok(!isBookable('2026-11-23', '10:30', 0, now), 'already started');
+  assert.ok(isBookable('2026-11-24', '00:30', 60, now), 'over midnight');
+  assert.ok(!isBookable('2026-11-24', '00:30', 900, now));
 });
 
 test('email check', () => {

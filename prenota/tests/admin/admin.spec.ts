@@ -116,7 +116,7 @@ test.describe('Staff tasks', { annotation: { type: 'area', description: 'Admin' 
     const id = await bookingId(request, date, body.token!);
     const move = await request.put(`${ADMIN_URL}/api/bookings/${id}`, { data: { ...bookingBody({ date, time: '15:00', adults: 2 }) } });
     expect(move.status()).toBe(409);
-    expect((await move.json()).error).toMatch(/Non ci sono abbastanza posti/);
+    expect((await move.json()).error).toMatch(/non c'è una guida libera/);
     // Same time, fewer people: always fine. Same time, more people: fine while there's room.
     expect((await request.put(`${ADMIN_URL}/api/bookings/${id}`, { data: bookingBody({ date, time: '10:30', adults: 1 }) })).status()).toBe(200);
     expect((await request.put(`${ADMIN_URL}/api/bookings/${id}`, { data: bookingBody({ date, time: '10:30', adults: 6 }) })).status()).toBe(200);
@@ -198,15 +198,37 @@ test.describe('Staff tasks', { annotation: { type: 'area', description: 'Admin' 
       expect((await availability(request, date)).slots[0].available).toBe(before + 4);
     } finally {
       await request.put(`${ADMIN_URL}/api/settings`, {
-        data: { slotTimes: ['10:30', '15:00'], slotCapacity: before, horizonDays: 180 },
+        data: { slotTimes: ['10:30', '15:00'], slotCapacity: before, horizonDays: 180, maxParty: 10, noticeMinutes: 60 },
       });
     }
   });
 
   test('settings refuse impossible values', { tag: ['@medium'] }, async ({ request }) => {
-    for (const data of [{ slotTimes: ['25:00'], slotCapacity: 20, horizonDays: 180 }, { slotTimes: ['10:30'], slotCapacity: 0, horizonDays: 180 }]) {
-      expect((await request.put(`${ADMIN_URL}/api/settings`, { data })).status()).toBe(400);
+    const ok = { slotTimes: ['10:30', '15:00'], slotCapacity: 14, horizonDays: 180, maxParty: 10, noticeMinutes: 60 };
+    for (const bad of [{ slotTimes: ['25:00'] }, { slotCapacity: 0 }, { maxParty: 0 }, { maxParty: 1.5 }, { noticeMinutes: -5 }, { noticeMinutes: 5000 }]) {
+      expect((await request.put(`${ADMIN_URL}/api/settings`, { data: { ...ok, ...bad } })).status(), JSON.stringify(bad)).toBe(400);
     }
+  });
+
+  test('a group over the online limit is refused online, shown on the page, and staff can still book it', { tag: ['@high'] }, async ({ page, request }) => {
+    const date = await emptyDay(request);
+    const { maxParty } = await (await request.get(`${ADMIN_URL}/api/settings`)).json();
+    const res = await request.post('/api/bookings', { data: bookingBody({ date, time: '10:30', adults: maxParty, teens: 1 }) });
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toBe(`Online si possono prenotare al massimo ${maxParty} persone. Per gruppi più numerosi, contattaci.`);
+    expect((await request.post('/api/bookings', { data: bookingBody({ date, time: '10:30', adults: maxParty }) })).status()).toBe(201);
+    // Staff can book a bigger group (while the time has room).
+    const staff = await request.post(`${ADMIN_URL}/api/bookings`, { data: bookingBody({ date, time: '15:00', adults: maxParty, children: 2 }) });
+    expect(staff.status()).toBe(201);
+    // The booking page says so, and offers no days.
+    await page.goto('/');
+    await page.getByRole('button', { name: /Percorso di Benvenuto/ }).click();
+    await page.locator('#adults').selectOption(String(maxParty));
+    await page.locator('#children').selectOption('1');
+    await expect(page.getByRole('alert').filter({ hasText: `al massimo ${maxParty} persone` })).toBeVisible();
+    await expect(page.locator('.day:not(.blank):not([disabled])')).toHaveCount(0);
+    await page.locator('#children').selectOption('0');
+    await expect(page.locator('#party-limit')).toBeHidden();
   });
 
   test('admin pages and the booking dialog have no automatically detectable accessibility problems', {
@@ -247,26 +269,26 @@ test.describe('Calendar', { annotation: { type: 'area', description: 'Admin' } }
     const name = `Calendario ${Date.now()}`;
     await book(request, { date, time: '15:00', adults: 5, name, phone: '+39 333 4445556', notes: 'Anniversario' });
     const day = await openMonth(page, date);
-    await expect(day).toHaveAttribute('aria-label', new RegExp(`15:00: 5 ospiti su ${capacity};.*1 prenotazione`));
-    await expect(day).toContainText(`5/${capacity}`);
-    await expect(day).toContainText(`0/${capacity}`); // 10:30
+    await expect(day).toHaveAttribute('aria-label', new RegExp(`15:00: visita in Italiano, 5 ospiti su ${capacity} 0 guide libere;.*1 prenotazione`));
+    await expect(day).toContainText(`IT5/${capacity}`);
+    await expect(day).toContainText('1 guida libera'); // 10:30
     await day.click();
     await expect(day).toHaveAttribute('aria-pressed', 'true');
     const details = page.locator('#cal-day');
-    await expect(details).toContainText(`15:00 · 5 ospiti su ${capacity}`);
+    await expect(details).toContainText(`Visita in Italiano · 5 ospiti su ${capacity} · guida: Guida di prova`);
     await expect(details).toContainText('Anniversario');
     await details.getByRole('button', { name }).click();
     await expect(page.getByRole('dialog').getByRole('heading', { name })).toBeVisible();
   });
 
-  test('a full time says so, and closed days give their reason', { tag: ['@medium'] }, async ({ page, request }) => {
+  test('a full visit shows its places taken, and closed days give their reason', { tag: ['@medium'] }, async ({ page, request }) => {
     const date = await emptyDay(request);
     const capacity = await slotCapacity(request);
     let left = capacity;
     while (left > 0) { const n = Math.min(10, left); await book(request, { date, time: '10:30', adults: n }); left -= n; }
     const day = await openMonth(page, date);
-    await expect(day).toContainText(`pieno ${capacity}/${capacity}`);
-    await expect(day).toHaveAttribute('aria-label', /10:30: .*, pieno/);
+    await expect(day).toContainText(`IT${capacity}/${capacity}`);
+    await expect(day).toHaveAttribute('aria-label', new RegExp(`10:30: visita in Italiano, ${capacity} ospiti su ${capacity} 0 guide libere`));
     // Sundays in view are closed.
     await expect(page.locator('td.closed .cal-day-btn[aria-label*="chiuso: Domenica"]').first()).toBeVisible();
   });
@@ -287,7 +309,7 @@ test.describe('Calendar', { annotation: { type: 'area', description: 'Admin' } }
     await expect(dialog).toContainText('inserita da staff@localhost');
     await dialog.getByRole('button', { name: 'Chiudi' }).click();
     await expect(page.locator('#cal-day')).toContainText(name);
-    await expect(day).toHaveAttribute('aria-label', /10:30: 2 ospiti/);
+    await expect(day).toHaveAttribute('aria-label', /10:30: visita in Italiano, 2 ospiti/);
   });
 
   test('the calendar data refuses bad ranges', { tag: ['@medium'] }, async ({ request }) => {

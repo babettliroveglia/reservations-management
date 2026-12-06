@@ -108,3 +108,5 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
 .where h2 { margin: 0 0 4px; font-size: 1.2rem; }
 .where p { margin: 0 0 12px; }
 .where .maps { display: flex; flex-wrap: wrap; gap: 10px; }
+.visit-language { margin-top: 14px; max-width: 360px; }
+.visit-language select { width: 100%; }

@@ -1,7 +1,8 @@
 // The public booking Worker: serves the booking pages (public/) and the guests' API. No staff functions
 // here: those are in the separate admin Worker (src/admin.ts), behind Cloudflare Access.
 import { checkBooking, newToken } from './booking-input.ts';
-import { availability, bookingByToken, cancelBooking, getSettings, getTastings, insertBookingIfRoom } from './db.ts';
+import { availability, bookingByToken, cancelBooking, getSettings, getTastings, insertBookingIfRoom, offeredLanguages } from './db.ts';
+import { isLanguage } from './guides.ts';
 import { langOf, tr } from './i18n.ts';
 import { addDays, isInFuture, isValidDate, nowInItaly } from './rules.ts';
 
@@ -42,7 +43,7 @@ async function createBooking(request: Request, env: Env): Promise<Response> {
   if (!checked.ok) return problem(checked.error);
   const booking = { token: newToken(), ...checked.booking };
   if (!(await insertBookingIfRoom(env.DB, booking))) {
-    return problem('Non ci sono più posti sufficienti per questo orario. Scegli un altro orario o un altro giorno.', 409);
+    return problem('Non ci sono più posti sufficienti per questo orario in questa lingua. Scegli un altro orario o un altro giorno.', 409);
   }
   return json({ token: booking.token }, 201);
 }
@@ -50,7 +51,7 @@ async function createBooking(request: Request, env: Env): Promise<Response> {
 /** What the guest sees about their own booking (no internal ids). */
 function guestView(b: NonNullable<Awaited<ReturnType<typeof bookingByToken>>>) {
   return {
-    date: b.date, time: b.time, tasting: b.tasting_name, adults: b.adults, teens: b.teens, children: b.children,
+    date: b.date, time: b.time, language: b.language, tasting: b.tasting_name, adults: b.adults, teens: b.teens, children: b.children,
     name: b.name, email: b.email, phone: b.phone, notes: b.notes, price_cents: b.price_cents, status: b.status,
     cancellable: b.status === 'confirmed' && isInFuture(b.date, b.time),
   };
@@ -66,6 +67,8 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       tastings: await getTastings(env.DB),
       slotTimes: settings.slotTimes,
       horizonDays: settings.horizonDays,
+      maxParty: settings.maxParty,
+      languages: await offeredLanguages(env.DB),
       today: nowInItaly().date,
       turnstileSiteKey: env.TURNSTILE_SITE_KEY ?? null,
     });
@@ -82,7 +85,9 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     if (start > lastDay) return json({ days: [] });
     const n = Math.min(days, Math.round((Date.parse(lastDay) - Date.parse(start)) / 86_400_000) + 1);
     const lang = langOf(request);
-    const list = await availability(env.DB, start, n);
+    const visit = url.searchParams.get('visit') ?? 'it';
+    if (!isLanguage(visit)) return problem('Richiesta non valida.');
+    const list = await availability(env.DB, start, n, visit);
     return json({ days: list.map(d => (d.closed ? { ...d, closed: tr(lang, d.closed) } : d)) });
   }
 

@@ -21,10 +21,11 @@ const fixed: Record<string, { en: string; de: string }> = {
     en: 'To book, please agree to the processing of your data.',
     de: 'Für die Buchung benötigen wir Ihre Einwilligung zur Datenverarbeitung.',
   },
-  'Non ci sono più posti sufficienti per questo orario. Scegli un altro orario o un altro giorno.': {
-    en: 'There are no longer enough places at this time. Please choose another time or day.',
-    de: 'Zu dieser Uhrzeit sind nicht mehr genügend Plätze frei. Bitte wählen Sie eine andere Uhrzeit oder einen anderen Tag.',
+  'Non ci sono più posti sufficienti per questo orario in questa lingua. Scegli un altro orario o un altro giorno.': {
+    en: 'There are no longer enough places at this time in this language. Please choose another time or day.',
+    de: 'Zu dieser Uhrzeit sind in dieser Sprache nicht mehr genügend Plätze frei. Bitte wählen Sie eine andere Uhrzeit oder einen anderen Tag.',
   },
+  'Scegli la lingua della visita.': { en: 'Please choose the language of the visit.', de: 'Bitte wählen Sie die Sprache der Führung.' },
   'Data non valida.': { en: 'Invalid date.', de: 'Ungültiges Datum.' },
   'Prenotazione non trovata.': { en: 'Booking not found.', de: 'Buchung nicht gefunden.' },
   'La visita è già iniziata o passata: non si può più annullare.': {
@@ -65,6 +66,10 @@ const patterns: [RegExp, { en: string; de: string }][] = [
   [/^Per (.+) il numero di adulti deve essere tra (\d+) e (\d+)\.$/,
     { en: 'For $1 the number of adults must be between $2 and $3.', de: 'Für $1 muss die Zahl der Erwachsenen zwischen $2 und $3 liegen.' }],
   [/^(.+) è riservata agli adulti\.$/, { en: '$1 is for adults only.', de: '$1 ist nur für Erwachsene.' }],
+  [/^Si può prenotare online fino a (\d+) minuti prima dell'inizio\.$/,
+    { en: 'Online bookings close $1 minutes before the start.', de: 'Online-Buchungen sind bis $1 Minuten vor Beginn möglich.' }],
+  [/^Online si possono prenotare al massimo (\d+) persone\. Per gruppi più numerosi, contattaci\.$/,
+    { en: 'Online bookings are for up to $1 people. For larger groups, please contact us.', de: 'Online können höchstens $1 Personen buchen. Für größere Gruppen kontaktieren Sie uns bitte.' }],
 ];
 
 /** The text in the given language. Text without a translation (e.g. a closing reason staff typed) stays Italian. */

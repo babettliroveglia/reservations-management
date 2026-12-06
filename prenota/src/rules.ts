@@ -116,6 +116,11 @@ export function guests(p: Party): number {
 
 export const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) && s.length <= 200;
 
+/** Guests can book a time up to `noticeMinutes` before it starts (the same day too). Italian times on both sides. */
+export function isBookable(date: string, time: string, noticeMinutes: number, now = nowInItaly()): boolean {
+  return Date.parse(`${date}T${time}:00Z`) - Date.parse(`${now.date}T${now.time}:00Z`) >= noticeMinutes * 60_000;
+}
+
 /** A booking's date and time can still be booked (or cancelled) if the visit hasn't started yet. */
 export function isInFuture(date: string, time: string, now = nowInItaly()): boolean {
   return date > now.date || (date === now.date && time > now.time);

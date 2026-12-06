@@ -3,7 +3,8 @@
 // the online horizon, and keep a booking's own date and time when they change other details, even if
 // that time has passed, the day was closed later, or the start times changed.
 import { getClosures, getSettings, getTastings, type Booking, type NewBooking } from './db.ts';
-import { addDays, closedReason, guests, isEmail, isInFuture, isValidDate, nowInItaly, partyProblem, priceCents } from './rules.ts';
+import { isLanguage } from './guides.ts';
+import { addDays, closedReason, guests, isBookable, isEmail, isInFuture, isValidDate, nowInItaly, partyProblem, priceCents } from './rules.ts';
 
 export type BookingFields = Omit<NewBooking, 'token'>;
 export type Checked = { ok: true; booking: BookingFields } | { ok: false; error: string };
@@ -36,6 +37,9 @@ export async function checkBooking(
   }
   if (!sameSlot) {
     if (!isInFuture(date, time)) return fail("L'orario scelto è già passato.");
+    if (!staff && !isBookable(date, time, settings.noticeMinutes)) {
+      return fail(`Si può prenotare online fino a ${settings.noticeMinutes} minuti prima dell'inizio.`);
+    }
     if (!staff && date > addDays(nowInItaly().date, settings.horizonDays)) {
       return fail(`Si può prenotare fino a ${settings.horizonDays} giorni in anticipo.`);
     }
@@ -43,16 +47,23 @@ export async function checkBooking(
     if (closed) return fail(`Siamo chiusi in questa data (${closed}). Scegli un altro giorno.`);
   }
 
+  // Bookings sent without a language (older pages) are for a visit in Italian.
+  const language = body.language ?? 'it';
+  if (!isLanguage(language)) return fail('Scegli la lingua della visita.');
+
   const tasting = (await getTastings(db, !staff)).find(t => t.id === body.tasting);
   if (!tasting) return fail('Scegli una degustazione.');
   const party = { adults: int(body.adults), teens: int(body.teens), children: int(body.children) };
   const partyError = partyProblem(tasting, party);
   if (partyError) return fail(partyError);
+  if (!staff && guests(party) > settings.maxParty) {
+    return fail(`Online si possono prenotare al massimo ${settings.maxParty} persone. Per gruppi più numerosi, contattaci.`);
+  }
 
   return {
     ok: true,
     booking: {
-      date, time, tasting_id: tasting.id, ...party, guests: guests(party),
+      date, time, tasting_id: tasting.id, ...party, guests: guests(party), language,
       name, email, phone, notes, price_cents: priceCents(tasting, party),
     },
   };
