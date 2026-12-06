@@ -97,3 +97,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 16px 32px; }
 .trial { background: #3a2a1e; color: #f1e6d2; text-align: center; font-size: .82rem; padding: 6px 16px; }
+
+/* Inside the website's /visite/ page (embed.js): the website gives the header and footer. */
+.embedded .hero, .embedded footer { display: none; }
+.embedded body { background: transparent; display: flow-root; } /* flow-root: its height includes the last margin */
+.embedded main { padding-bottom: 16px; }
+
+/* "Come raggiungerci" on the booking page. */
+.where { margin-top: 24px; }
+.where h2 { margin: 0 0 4px; font-size: 1.2rem; }
+.where p { margin: 0 0 12px; }
+.where .maps { display: flex; flex-wrap: wrap; gap: 10px; }

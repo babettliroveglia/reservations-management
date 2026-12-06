@@ -34,6 +34,14 @@ test.describe('Booking a tasting', { annotation: { type: 'area', description: 'B
     await expect(summary).toContainText('Allergia alle noci');
     await expect(page.getByRole('textbox', { name: 'Link della prenotazione' })).toHaveValue(page.url());
 
+    // How to find us: Google and Apple Maps for Località Roveglia 1 (not Roveglia Nuova 1), with the
+    // winery's name first so both open the winery's own listing.
+    const where = page.getByRole('region', { name: 'Come raggiungerci' });
+    await expect(where).toContainText('Località Roveglia 1, 25010 Pozzolengo');
+    const place = encodeURIComponent('Tenuta Roveglia, Località Roveglia 1, 25010 Pozzolengo BS');
+    await expect(where.getByRole('link', { name: 'Google Maps' })).toHaveAttribute('href', `https://maps.google.com/?q=${place}`);
+    await expect(where.getByRole('link', { name: 'Apple Maps' })).toHaveAttribute('href', `https://maps.apple.com/?q=${place}`);
+
     // The link still works later, without the "just booked" message.
     await page.reload();
     await expect(page.getByRole('heading', { name: 'La tua prenotazione' })).toBeVisible();

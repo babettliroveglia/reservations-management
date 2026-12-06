@@ -38,6 +38,17 @@ test `simultaneous bookings never exceed a time slot's capacity` checks this.
 their booking. With no emails yet, the page asks them to keep the link. Cancelling is possible until the
 visit starts.
 
+**How to find us.** The booking page has a "Come raggiungerci" section with Google Maps and Apple Maps
+buttons for "Tenuta Roveglia, Località Roveglia 1, 25010 Pozzolengo BS". With the winery's name first, both
+open the winery's own listing; the bare address puts Google's pin about 700 m away, by another winery, and
+"Località Roveglia Nuova 1" is a different place.
+
+**On the website.** The website's `/visite/` page can show these pages in a frame (its `PUBLIC_BOOKING_URL`
+build setting). Inside a frame, `public/embed.js` hides the pages' own header and footer and sends their
+height to the website, so the frame fits them. Which sites may frame them is set by `frame-ancestors` in
+`public/_headers`: the website, the CloudCannon preview of its `reservations-management` branch, and the
+website run locally.
+
 **Staff admin.** Staff can:
 - see bookings by day and time, search them, and open one to see all its details, including the guest's link,
 - change a booking (tasting, day, time, party, contact details, notes): the same rules apply, the price is

@@ -42,6 +42,7 @@
       copy.append(input, btn);
       notice.appendChild(copy);
       box.appendChild(notice);
+      box.appendChild(howToFindUs());
     }
 
     if (b.cancellable) {
@@ -51,6 +52,23 @@
       p.appendChild(cancel);
       box.appendChild(p);
     }
+  }
+
+  // Località Roveglia 1, not Roveglia Nuova 1 (a different place). Both maps search for this text: with
+  // the winery's name first, Google and Apple open the winery's own listing; the bare address puts
+  // Google's pin about 700 m north, by another winery (checked 2026-11-22).
+  function howToFindUs() {
+    const place = 'Tenuta Roveglia, Località Roveglia 1, 25010 Pozzolengo BS';
+    const q = encodeURIComponent(place);
+    const section = el('section', { className: 'where' });
+    const h = el('h2', { id: 'where-title' }, 'Come raggiungerci');
+    section.setAttribute('aria-labelledby', 'where-title');
+    const maps = el('p', { className: 'maps' });
+    for (const [name, href] of [['Google Maps', `https://maps.google.com/?q=${q}`], ['Apple Maps', `https://maps.apple.com/?q=${q}`]]) {
+      maps.appendChild(el('a', { className: 'btn secondary', href, target: '_blank', rel: 'noopener' }, name));
+    }
+    section.append(h, el('p', {}, 'Tenuta Roveglia, Località Roveglia 1, 25010 Pozzolengo (BS)'), maps);
+    return section;
   }
 
   function confirmCancel(p, cancel) {

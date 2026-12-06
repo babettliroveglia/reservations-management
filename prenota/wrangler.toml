@@ -13,7 +13,7 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "prenota-test"
 # Set by `wrangler d1 create prenota-test`; the same database as wrangler.admin.toml.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "4693500a-939a-44d7-9dbc-3700d6d313ae"
 migrations_dir = "migrations"
 
 [observability]
