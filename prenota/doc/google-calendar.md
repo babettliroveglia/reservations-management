@@ -1,0 +1,96 @@
+# Google Calendar for staff
+
+The booking system writes the visits into a shared Google Workspace calendar that staff see in their
+own Google Calendar. How the code does it: the main README, "Google Calendar". This file records the
+setup in Google.
+
+**Status (2026-12-06):** Google Cloud side done, code deployed. **Still to do:** create and share the
+calendar (step 8), then set its ID (step 9).
+
+## Decisions
+
+- **A service account, not a person's account.** A Google Cloud service account is a robot identity:
+  free, no Workspace licence, no mailbox, and it can only change calendars shared with it. Rejected:
+  signing in as the shared visits account (its mailbox would be exposed if the sign-in leaked) and a
+  new paid user `visit-booking-service@`.
+- **The calendar belongs to the shared visits account**, so it doesn't disappear when someone leaves.
+- **Keyless.** The organisation blocks service account keys (`iam.disableServiceAccountKeyCreation`,
+  on by default for newer Google Cloud organisations), and we kept the block. Instead the Workers sign
+  their own short-lived tokens with a key kept only in Cloudflare, and Google is set up to trust them
+  (Workload Identity Federation). Open standards throughout: OpenID Connect discovery, JWT, OAuth 2.0
+  token exchange (RFC 8693).
+
+## Google Cloud
+
+All done in https://console.cloud.google.com signed in as the Workspace admin account, in the
+organisation **tenutaroveglia.it**.
+
+> The console shows a red banner "Your account has been closed…". It's about the organisation's old
+> billing account ("My Billing Account", closed, €0 spent). Nothing here needs billing; ignore it.
+
+1. **Project** `tenutaroveglia-prenota` (ID the same; number 845146133750), in the organisation.
+   IAM & Admin → Create project.
+2. **APIs enabled** (APIs & Services → Library): Google Calendar API, Identity and Access Management
+   (IAM) API, IAM Service Account Credentials API, Security Token Service API.
+3. **Service account** `prenota@tenutaroveglia-prenota.iam.gserviceaccount.com` (IAM & Admin →
+   Service accounts → Create). Description "Booking system (prenota): writes visits into the shared
+   staff calendar". **No roles, no keys.** (Creating a key was tried and refused by the policy above.)
+4. **Workload identity pool** `prenota` (IAM & Admin → Workload Identity Federation → Create pool),
+   description "Booking system Workers on Cloudflare (keyless sign-in)", enabled.
+5. **Provider** `cloudflare-test` in that pool:
+   - Type: OpenID Connect (OIDC)
+   - Issuer: `https://prenota-test.tenutaroveglia.workers.dev` (the booking Worker, which publishes
+     `/.well-known/openid-configuration` and `/.well-known/jwks.json`; Google fetches the public key
+     from there)
+   - Audience: default, i.e.
+     `//iam.googleapis.com/projects/845146133750/locations/global/workloadIdentityPools/prenota/providers/cloudflare-test`
+   - Attribute mapping: `google.subject` = `assertion.sub`
+   - Attribute condition: `assertion.sub == 'prenota'` (only tokens for subject "prenota" are
+     accepted)
+6. **Permission to act as the service account:** pool `prenota` → Grant access → "Grant access
+   using service account impersonation" → service account `prenota`, attribute `subject` =
+   `prenota`. This gives the principal
+   `principal://iam.googleapis.com/projects/845146133750/locations/global/workloadIdentityPools/prenota/subject/prenota`
+   the role Workload Identity User on the service account. (The "Configure your application" file it
+   then offers isn't needed; dismissed.)
+
+## Cloudflare
+
+7. **Signing key** `GCAL_SIGNING_KEY`: a 2048-bit RSA private key as JWK, generated once inside a
+   container and piped straight into both Workers, never saved anywhere else:
+
+   ```bash
+   docker run --rm node:22-bookworm node -e "const {generateKeyPairSync}=require('node:crypto');const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});process.stdout.write(JSON.stringify(privateKey.export({format:'jwk'})))" > /tmp/signing.jwk
+   npx wrangler secret put GCAL_SIGNING_KEY < /tmp/signing.jwk
+   npx wrangler secret put GCAL_SIGNING_KEY -c wrangler.admin.toml < /tmp/signing.jwk
+   shred -u /tmp/signing.jwk
+   ```
+
+   **To replace it** (e.g. if it may have leaked): run the same again. Google picks up the new public
+   key from the Worker by itself; tokens signed with the old key stop working.
+
+   Settings in both `wrangler.toml` and `wrangler.admin.toml`: `GCAL_ISSUER`, `GCAL_AUDIENCE` (step
+   5), `GCAL_SERVICE_ACCOUNT` (step 3), `STAFF_URL`. Deployed.
+
+## Still to do
+
+8. **The calendar**, in Google Calendar signed in as the shared visits account: create "Visite –
+   Tenuta Roveglia"; share it with the staff, and with
+   `prenota@tenutaroveglia-prenota.iam.gserviceaccount.com` with **Make changes to events**.
+9. **Its ID** (calendar settings → Integrate calendar → Calendar ID) into `GCAL_CALENDAR_ID` in both
+   wrangler files; deploy; then staff pages → Impostazioni → Calendario Google → **Sincronizza ora**.
+   That's the first end-to-end test with real Google; if Google refuses, the error shown there says
+   whether it was the token exchange or the service account step.
+
+## Later
+
+- **Inviting guides to their own visits** needs the service account to act as the visits account for
+  calendar events only: a Workspace admin adds domain-wide delegation for the service account's client
+  ID with scope `https://www.googleapis.com/auth/calendar.events`.
+- **Production:** see [production.md](production.md).
+
+## Undoing it
+
+Delete the provider and pool (Workload Identity Federation), the service account, and if wanted the
+project; `wrangler secret delete GCAL_SIGNING_KEY` on both Workers; empty `GCAL_CALENDAR_ID`. The
+sync stops by itself when not configured.

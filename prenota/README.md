@@ -127,6 +127,9 @@ BASE_URL=https://prenota-test.<subdomain>.workers.dev docker compose run --rm te
 
 ## Deploying the trial
 
+What was set up by hand in Cloudflare, Google Cloud, CloudCannon and the checkout, step by step:
+[doc/](doc/README.md).
+
 Needs a Cloudflare API token allowed to edit Workers and D1, as `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` in a git-ignored `.env`.
 
