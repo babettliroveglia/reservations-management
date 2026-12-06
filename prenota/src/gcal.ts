@@ -1,17 +1,28 @@
-// Google Calendar, written as a Google Cloud service account (OAuth 2.0 JWT bearer grant, RFC 7523).
+// Google Calendar, written as a Google Cloud service account, keyless: no Google key exists. The
+// Workers sign their own short-lived token (a JWT) with a key that is only a Cloudflare secret, and
+// publish its public half at the standard OpenID addresses (src/oidc.ts). Google is set up to trust
+// those tokens for the subject "prenota" (Workload Identity Federation), exchanges one for a Google
+// token (RFC 8693 token exchange), and lets that act as the service account for an hour.
 // The only Google-specific code: src/calendar-sync.ts decides what goes in the calendar. Uses only web
 // standard APIs (fetch, Web Crypto), so it runs on any server runtime.
 //
 // Setup: README.md, "Google Calendar". The service account can only change the calendars shared with it.
 
 export interface GcalEnv {
-  /** The service account's JSON key (a secret). */
+  /** The private signing key, as a JWK (a secret). Its public half is served by src/oidc.ts. */
+  GCAL_SIGNING_KEY?: string;
+  /** Who signs: the booking Worker's address, where Google finds the public key. */
+  GCAL_ISSUER?: string;
+  /** The Google provider that trusts it: "//iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>". */
+  GCAL_AUDIENCE?: string;
+  /** The service account to act as. */
   GCAL_SERVICE_ACCOUNT?: string;
   /** The shared calendar's ID ("…@group.calendar.google.com"). */
   GCAL_CALENDAR_ID?: string;
   /** Local tests only: a stand-in for Google. */
   GCAL_API_BASE?: string;
-  GCAL_TOKEN_URL?: string;
+  GCAL_STS_URL?: string;
+  GCAL_IAM_URL?: string;
 }
 
 export interface CalendarEvent {
@@ -23,36 +34,68 @@ export interface CalendarEvent {
   extendedProperties: { private: Record<string, string> };
 }
 
+/** The subject Google is told to trust (its attribute condition). */
+export const SUBJECT = 'prenota';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
-export const gcalConfigured = (env: GcalEnv) => Boolean(env.GCAL_SERVICE_ACCOUNT && env.GCAL_CALENDAR_ID);
+export const gcalConfigured = (env: GcalEnv) =>
+  Boolean(env.GCAL_SIGNING_KEY && env.GCAL_ISSUER && env.GCAL_AUDIENCE && env.GCAL_SERVICE_ACCOUNT && env.GCAL_CALENDAR_ID);
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64urlText = (text: string) => b64url(new TextEncoder().encode(text));
 
+/** The key's ID: from its public half, so it changes when the key does. */
+export async function keyId(jwk: { n?: string; e?: string }): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${jwk.e}.${jwk.n}`));
+  return b64url(new Uint8Array(digest)).slice(0, 16);
+}
+
+/** A token saying "this is prenota", signed with our key, for Google's provider; valid 5 minutes. */
+async function ownToken(env: GcalEnv): Promise<string> {
+  const jwk = JSON.parse(env.GCAL_SIGNING_KEY!) as JsonWebKey;
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64urlText(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: await keyId(jwk) }))}.${b64urlText(JSON.stringify({
+    iss: env.GCAL_ISSUER!.replace(/\/$/, ''), sub: SUBJECT, aud: env.GCAL_AUDIENCE, iat: now, exp: now + 300,
+  }))}`;
+  const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
+  return `${unsigned}.${b64url(signature)}`;
+}
+
 let cached: { key: string; token: string; expires: number } | null = null;
 
 async function accessToken(env: GcalEnv): Promise<string> {
-  const account = JSON.parse(env.GCAL_SERVICE_ACCOUNT!) as { client_email: string; private_key: string; token_uri?: string };
-  const tokenUrl = env.GCAL_TOKEN_URL ?? account.token_uri ?? 'https://oauth2.googleapis.com/token';
-  const now = Math.floor(Date.now() / 1000);
-  if (cached && cached.key === account.client_email && cached.expires > now + 60) return cached.token;
+  const now = Date.now();
+  const cacheKey = `${env.GCAL_AUDIENCE} ${env.GCAL_SERVICE_ACCOUNT}`;
+  if (cached && cached.key === cacheKey && cached.expires > now + 60_000) return cached.token;
 
-  const der = Uint8Array.from(atob(account.private_key.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const unsigned = `${b64urlText(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64urlText(JSON.stringify({
-    iss: account.client_email, scope: SCOPE, aud: tokenUrl, iat: now, exp: now + 3600,
-  }))}`;
-  const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
-  const res = await fetch(tokenUrl, {
+  // 1. Our token for a federated Google token (RFC 8693).
+  const sts = await fetch(env.GCAL_STS_URL ?? 'https://sts.googleapis.com/v1/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${b64url(signature)}` }),
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      audience: env.GCAL_AUDIENCE!,
+      scope: 'https://www.googleapis.com/auth/cloud-platform',
+      requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+      subject_token: await ownToken(env),
+    }),
   });
-  if (!res.ok) throw new Error(`Google sign-in failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
-  const body = (await res.json()) as { access_token: string; expires_in: number };
-  cached = { key: account.client_email, token: body.access_token, expires: now + body.expires_in };
-  return body.access_token;
+  if (!sts.ok) throw new Error(`Google sign-in (token exchange) failed: ${sts.status} ${(await sts.text()).slice(0, 200)}`);
+  const federated = ((await sts.json()) as { access_token: string }).access_token;
+
+  // 2. That for a token acting as the service account, for the calendar only.
+  const iam = env.GCAL_IAM_URL ?? 'https://iamcredentials.googleapis.com/v1';
+  const res = await fetch(`${iam}/projects/-/serviceAccounts/${encodeURIComponent(env.GCAL_SERVICE_ACCOUNT!)}:generateAccessToken`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${federated}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ scope: [SCOPE], lifetime: '3600s' }),
+  });
+  if (!res.ok) throw new Error(`Google sign-in (service account) failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  const body = (await res.json()) as { accessToken: string; expireTime: string };
+  cached = { key: cacheKey, token: body.accessToken, expires: Date.parse(body.expireTime) };
+  return body.accessToken;
 }
 
 async function call(env: GcalEnv, method: string, path: string, body?: unknown): Promise<Response> {

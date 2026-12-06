@@ -8,18 +8,22 @@ set -e
 cd "$(dirname "$0")"
 [ -d node_modules/wrangler ] || npm ci --no-audit --no-fund
 npx wrangler d1 migrations apply prenota-test --local --persist-to .state
-# The Google calendar, locally: a throwaway key, and a stand-in for Google on port 8092 that the tests
-# start (tests/admin/gcal.spec.ts). Without it running, syncing just records an error. .dev.vars is git-ignored.
-if ! grep -q '^GCAL_SERVICE_ACCOUNT=' .dev.vars 2>/dev/null; then
+# The Google calendar, locally: a throwaway signing key, and a stand-in for Google on port 8092 that the
+# tests start (tests/admin/gcal.spec.ts). Without it running, syncing just records an error.
+# .dev.vars is git-ignored.
+if ! grep -q '^GCAL_SIGNING_KEY=' .dev.vars 2>/dev/null; then
   node -e "
     const { generateKeyPairSync } = require('node:crypto');
-    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
-    const account = { client_email: 'prenota@local.invalid', private_key: privateKey.replace(/\\n/g, '') };
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     console.log([
-      \"GCAL_SERVICE_ACCOUNT='\" + JSON.stringify(account) + \"'\",
+      \"GCAL_SIGNING_KEY='\" + JSON.stringify(privateKey.export({ format: 'jwk' })) + \"'\",
+      'GCAL_ISSUER=http://localhost:8787',
+      'GCAL_AUDIENCE=//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/prenota/providers/local',
+      'GCAL_SERVICE_ACCOUNT=prenota@local.invalid',
       'GCAL_CALENDAR_ID=test-calendar@local.invalid',
       'GCAL_API_BASE=http://127.0.0.1:8092/calendar/v3',
-      'GCAL_TOKEN_URL=http://127.0.0.1:8092/token',
+      'GCAL_STS_URL=http://127.0.0.1:8092/sts',
+      'GCAL_IAM_URL=http://127.0.0.1:8092/iam',
       'STAFF_URL=http://localhost:8788',
       'SYNC_INLINE=1',
     ].join('\\n'));

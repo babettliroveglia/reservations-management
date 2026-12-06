@@ -88,9 +88,9 @@ docker compose down
 - **Local admin:** signs you in as `staff@localhost` without Access, and only on `localhost`. `dev.sh` blanks the
   real Access settings from `wrangler.admin.toml` for it.
 - **Third Worker on port 8789:** an admin set up as deployed, which the tests check refuses everything.
-- **Google Calendar, locally:** `dev.sh` writes a throwaway service-account key into the git-ignored
+- **Google Calendar, locally:** `dev.sh` writes a throwaway signing key into the git-ignored
   `.dev.vars`, pointing at a stand-in for Google on port 8092 that only the calendar tests start
-  (`tests/admin/gcal.spec.ts`). Otherwise syncing just fails quietly. `SYNC_INLINE=1` there makes the
+  (`tests/admin/gcal.spec.ts`); it checks the keyless sign-in through the Worker's published key. Otherwise syncing just fails quietly. `SYNC_INLINE=1` there makes the
   sync finish before each answer: the local servers share one SQLite file, and background work
   overlapping the next request makes it report "locked". Deployed, it runs in the background.
 - **The tests use up days:** each run takes about 45 untouched days from the next six months. After
@@ -150,24 +150,38 @@ Without the bot check, anyone could fill the trial's times with fake bookings.
 
 **Google Calendar (the staff's shared calendar).** The booking system writes one event per start
 time with bookings (visits, languages, guides, guests) into a shared Google Workspace calendar,
-within seconds of each change. It signs in as a Google Cloud *service account*: a robot identity with
-no mailbox and no Workspace licence, which can only change the calendar shared with it. Code:
-`src/gcal.ts` (the only Google-specific part, web-standard `fetch` and Web Crypto) and
-`src/calendar-sync.ts` (what goes in the calendar; only changes are sent, remembered in `gcal_events`).
-1. In Google Cloud (console.cloud.google.com, with the Workspace account), create a project, e.g.
-   `tenutaroveglia-prenota`, and enable the **Google Calendar API**.
-2. IAM & Admin → Service accounts → Create, e.g. `prenota`. No roles needed. Then Keys → Add key →
-   JSON: a file downloads. Keep it private and delete it once stored in step 5.
-3. In Google Calendar, signed in as the shared visits account: create a calendar "Visite – Tenuta
-   Roveglia". Share it with the staff, and with the service account's address
-   (`prenota@<project>.iam.gserviceaccount.com`) with **Make changes to events**.
-4. Copy its **Calendar ID** (Settings → Integrate calendar) into `GCAL_CALENDAR_ID` in both
+within seconds of each change. It acts as a Google Cloud *service account* (a robot identity with no
+mailbox and no licence, which can only change the calendar shared with it), **keyless**: no Google key
+exists (the organisation blocks them, `iam.disableServiceAccountKeyCreation`). Instead the Workers
+sign their own five-minute token with `GCAL_SIGNING_KEY` (a Cloudflare secret) and publish its public
+half at `/.well-known/openid-configuration` and `/.well-known/jwks.json` on the booking Worker. Google
+trusts those tokens for the subject `prenota` (Workload Identity Federation), swaps one for a Google
+token (RFC 8693 token exchange), which then acts as the service account for an hour. Code:
+`src/gcal.ts` (the only Google-specific part, web-standard `fetch` and Web Crypto), `src/oidc.ts`
+(the public key) and `src/calendar-sync.ts` (what goes in the calendar; only changes are sent,
+remembered in `gcal_events`).
+
+Set up for the trial (Google project `tenutaroveglia-prenota`, number 845146133750, done 2026-12-06):
+1. APIs enabled: Google Calendar, IAM, IAM Service Account Credentials, Security Token Service.
+2. Service account `prenota@tenutaroveglia-prenota.iam.gserviceaccount.com`, no roles, no keys.
+3. Workload identity pool `prenota`, OIDC provider `cloudflare-test`: issuer
+   `https://prenota-test.tenutaroveglia.workers.dev`, default audience, mapping
+   `google.subject = assertion.sub`, condition `assertion.sub == 'prenota'`.
+4. On the service account, the pool's subject `prenota` may act as it (Workload Identity User; pool →
+   Grant access → service account impersonation).
+5. `GCAL_SIGNING_KEY` in both Workers: an RSA private key as JWK, generated once and never kept
+   elsewhere. To replace it, generate a new one the same way and `wrangler secret put` it into both;
+   Google picks up the new public key by itself.
+6. `GCAL_ISSUER`, `GCAL_AUDIENCE`, `GCAL_SERVICE_ACCOUNT` and `GCAL_CALENDAR_ID` in both
    `wrangler.toml` and `wrangler.admin.toml`.
-5. Store the key in both Workers (each asks for the value; paste the whole JSON file's contents):
-   `npx wrangler secret put GCAL_SERVICE_ACCOUNT` and
-   `npx wrangler secret put GCAL_SERVICE_ACCOUNT -c wrangler.admin.toml`
-6. Deploy, then on the staff pages: Impostazioni → Calendario Google → **Sincronizza ora**, which
-   sends every future visit and shows any problem.
+
+Still to do: in Google Calendar, signed in as the shared visits account, create the calendar "Visite –
+Tenuta Roveglia", share it with the staff and with the service account (**Make changes to events**),
+and put its Calendar ID (Settings → Integrate calendar) into `GCAL_CALENDAR_ID`. Deploy, then on the
+staff pages: Impostazioni → Calendario Google → **Sincronizza ora**.
+
+For production, add a second provider for the production booking Worker's address (its own issuer),
+with its own signing key.
 
 If Google is unreachable, bookings still go through; the problem is shown under Impostazioni, and
 "Sincronizza ora" catches up. **Later**, to invite each guide to their own visits: a Workspace admin

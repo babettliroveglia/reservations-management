@@ -1,7 +1,9 @@
 // The shared Google calendar (src/calendar-sync.ts, src/gcal.ts), against a stand-in for Google on
-// port 8092 that checks the service account's signed sign-in like Google does. The local Workers are
-// pointed at it by .dev.vars (dev.sh), whose throwaway key we read to check the signature.
-import { createPrivateKey, createPublicKey, verify } from 'node:crypto';
+// port 8092 that checks the keyless sign-in like Google does: it finds the Worker's public key through
+// its OpenID discovery document (src/oidc.ts), checks the signed token's issuer, audience and subject
+// (Workload Identity Federation), and only then lets it act as the service account. The local Workers
+// are pointed at it by .dev.vars (dev.sh).
+import { createPublicKey, verify, type JsonWebKey as NodeJwk } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { expect, test } from '@playwright/test';
@@ -10,26 +12,36 @@ import { ADMIN_URL, BASE_URL, IS_LOCAL, TEST_GUIDE, bookingBody, emptyDay } from
 test.skip(!IS_LOCAL, 'Uses the local stand-in for Google');
 test.skip(({ isMobile }) => isMobile, 'Admin is tested on desktop');
 
+const vars = (() => { try { return readFileSync('/prenota/.dev.vars', 'utf8'); } catch { return ''; } })();
+const local = (name: string) => new RegExp(`^${name}=(.*)$`, 'm').exec(vars)?.[1] ?? '';
+test.skip(!local('GCAL_SIGNING_KEY'), 'The local Google calendar settings (dev.sh, .dev.vars) are missing');
+const ISSUER = local('GCAL_ISSUER'), AUDIENCE = local('GCAL_AUDIENCE'), ACCOUNT = local('GCAL_SERVICE_ACCOUNT');
+
 interface GEvent { id: string; summary: string; description: string; status: string; start: { dateTime: string; timeZone: string }; end: { dateTime: string }; extendedProperties: { private: Record<string, string> } }
 const events = new Map<string, GEvent>();
-const google = { failing: false, signIns: 0, badSignIns: 0 };
+const google = { failing: false, signIns: 0, refused: [] as string[] };
 let server: Server;
-// A new token each run: the Workers remember the last one, and must sign in again when it's refused.
-const token = `test-token-${Date.now()}`;
+// New tokens each run: the Workers remember the last one, and must sign in again when it's refused.
+const federated = `federated-${Date.now()}`, token = `calendar-${Date.now()}`;
 
-const stored = (() => { try { return /^GCAL_SERVICE_ACCOUNT='(.+)'$/m.exec(readFileSync('/prenota/.dev.vars', 'utf8'))?.[1]; } catch { return undefined; } })();
-test.skip(!stored, 'The local Google calendar settings (dev.sh, .dev.vars) are missing');
-const account = (stored ? JSON.parse(stored) : { client_email: '', private_key: '' }) as { client_email: string; private_key: string };
-const publicKey = stored
-  ? createPublicKey(createPrivateKey(`-----BEGIN PRIVATE KEY-----\n${account.private_key.replace(/-----[^-]+-----/g, '').match(/.{1,64}/g)!.join('\n')}\n-----END PRIVATE KEY-----\n`))
-  : null!;
-
-/** Checks a JWT bearer assertion like Google: signed with the service account's key, for the calendar. */
-function validAssertion(jwt: string): boolean {
+/** Checks the Worker's own token like Google's token exchange: through its published key. */
+async function refusal(jwt: string): Promise<string | null> {
   const [h, p, sig] = jwt.split('.');
-  if (!verify('RSA-SHA256', Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, 'base64url'))) return false;
-  const claims = JSON.parse(Buffer.from(p, 'base64url').toString());
-  return claims.iss === account.client_email && claims.scope === 'https://www.googleapis.com/auth/calendar.events' && claims.exp > Date.now() / 1000;
+  const header = JSON.parse(Buffer.from(h, 'base64url').toString()), claims = JSON.parse(Buffer.from(p, 'base64url').toString());
+  if (claims.iss !== ISSUER) return `issuer ${claims.iss}`;
+  // Google reads the discovery document at the issuer; here the booking Worker is at BASE_URL.
+  const discovery = await (await fetch(`${BASE_URL}/.well-known/openid-configuration`)).json();
+  if (discovery.issuer !== ISSUER || discovery.jwks_uri !== `${ISSUER}/.well-known/jwks.json`) return 'discovery document';
+  const { keys } = await (await fetch(`${BASE_URL}/.well-known/jwks.json`)).json();
+  if (keys.some((k: Record<string, unknown>) => 'd' in k || 'p' in k)) return 'private key published';
+  const jwk = keys.find((k: { kid: string }) => k.kid === header.kid);
+  if (!jwk || header.alg !== 'RS256') return 'unknown key';
+  if (!verify('RSA-SHA256', Buffer.from(`${h}.${p}`), createPublicKey({ key: jwk as NodeJwk, format: 'jwk' }), Buffer.from(sig, 'base64url'))) return 'signature';
+  const now = Date.now() / 1000;
+  if (claims.aud !== AUDIENCE) return 'audience';
+  if (claims.sub !== 'prenota') return 'subject (attribute condition)';
+  if (!(claims.exp > now && claims.iat <= now + 60 && claims.exp - claims.iat <= 3600)) return 'lifetime';
+  return null;
 }
 
 test.beforeAll(async () => {
@@ -40,14 +52,20 @@ test.beforeAll(async () => {
     const send = (status: number, data?: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(data === undefined ? '' : JSON.stringify(data)); };
     const url = new URL(req.url ?? '/', 'http://127.0.0.1:8092');
     if (google.failing) return send(503, { error: 'unavailable' });
-    if (url.pathname === '/token') {
+    if (url.pathname === '/sts' && req.method === 'POST') {
       google.signIns++;
       const form = new URLSearchParams(body);
-      if (form.get('grant_type') !== 'urn:ietf:params:oauth:grant-type:jwt-bearer' || !validAssertion(form.get('assertion') ?? '')) {
-        google.badSignIns++;
-        return send(400, { error: 'invalid_grant' });
-      }
-      return send(200, { access_token: token, expires_in: 3600, token_type: 'Bearer' });
+      const wrong = form.get('grant_type') !== 'urn:ietf:params:oauth:grant-type:token-exchange' ? 'grant type'
+        : form.get('audience') !== AUDIENCE ? 'audience parameter'
+        : form.get('subject_token_type') !== 'urn:ietf:params:oauth:token-type:jwt' ? 'token type'
+        : await refusal(form.get('subject_token') ?? '');
+      if (wrong) { google.refused.push(wrong); return send(400, { error: 'invalid_grant', error_description: wrong }); }
+      return send(200, { access_token: federated, token_type: 'Bearer', expires_in: 3600 });
+    }
+    if (decodeURIComponent(url.pathname) === `/iam/projects/-/serviceAccounts/${ACCOUNT}:generateAccessToken` && req.method === 'POST') {
+      if (req.headers.authorization !== `Bearer ${federated}`) return send(401, { error: 'unauthenticated' });
+      if (!JSON.parse(body).scope?.includes('https://www.googleapis.com/auth/calendar.events')) return send(400, { error: 'scope' });
+      return send(200, { accessToken: token, expireTime: new Date(Date.now() + 3600_000).toISOString() });
     }
     if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
     const m = /^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/?]+))?$/.exec(url.pathname);
@@ -94,7 +112,7 @@ test.describe('Google calendar', { annotation: { type: 'area', description: 'Goo
     expect(e.description).toContain(`• ${name} · Percorso di Benvenuto · 2 ad., 1 rag.`);
     expect(e.description).toContain('Celiaco');
     expect(e.description).toContain('Prenotazioni: http://localhost:8788/');
-    expect(google.badSignIns).toBe(0);
+    expect(google.refused).toEqual([]);
     expect(google.signIns).toBeGreaterThan(0);
 
     const { token } = await res.json();

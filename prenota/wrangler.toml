@@ -7,7 +7,7 @@ compatibility_date = "2026-10-01"
 [assets]
 directory = "public"
 binding = "ASSETS"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/.well-known/*"]
 
 [[d1_databases]]
 binding = "DB"
@@ -21,9 +21,13 @@ enabled = true
 
 # Secrets, set with `wrangler secret put` (never in this file):
 #   TURNSTILE_SECRET_KEY   Turnstile bot check (with TURNSTILE_SITE_KEY below)
-#   GCAL_SERVICE_ACCOUNT   the Google service account's JSON key (README.md, "Google Calendar")
+#   GCAL_SIGNING_KEY       the key the Workers sign Google sign-ins with (README.md, "Google Calendar")
 [vars]
 # TURNSTILE_SITE_KEY = "..."
-# The staff's shared Google calendar; empty: not connected. Same in wrangler.admin.toml.
+# The staff's shared Google calendar, keyless (README.md, "Google Calendar"); GCAL_CALENDAR_ID empty:
+# not connected. Same in wrangler.admin.toml.
 GCAL_CALENDAR_ID = ""
+GCAL_ISSUER = "https://prenota-test.tenutaroveglia.workers.dev"
+GCAL_AUDIENCE = "//iam.googleapis.com/projects/845146133750/locations/global/workloadIdentityPools/prenota/providers/cloudflare-test"
+GCAL_SERVICE_ACCOUNT = "prenota@tenutaroveglia-prenota.iam.gserviceaccount.com"
 STAFF_URL = "https://prenota-admin-test.tenutaroveglia.workers.dev"   # linked from the calendar events

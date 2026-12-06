@@ -25,7 +25,10 @@ enabled = true
 ACCESS_TEAM_DOMAIN = "tenutaroveglia.cloudflareaccess.com"
 ACCESS_AUD = "01d24ac441ba2b2a8c592b6b9d50ed93e56049197714df099b560bd45632f932"
 PUBLIC_URL = "https://prenota-test.tenutaroveglia.workers.dev"   # to show guests' links in the admin
-# The staff's shared Google calendar (README.md, "Google Calendar"); empty: not connected. Same in
-# wrangler.toml. The key is the secret GCAL_SERVICE_ACCOUNT.
+# The staff's shared Google calendar, keyless (README.md, "Google Calendar"); GCAL_CALENDAR_ID empty:
+# not connected. Same in wrangler.toml. The signing key is the secret GCAL_SIGNING_KEY.
 GCAL_CALENDAR_ID = ""
+GCAL_ISSUER = "https://prenota-test.tenutaroveglia.workers.dev"
+GCAL_AUDIENCE = "//iam.googleapis.com/projects/845146133750/locations/global/workloadIdentityPools/prenota/providers/cloudflare-test"
+GCAL_SERVICE_ACCOUNT = "prenota@tenutaroveglia-prenota.iam.gserviceaccount.com"
 STAFF_URL = "https://prenota-admin-test.tenutaroveglia.workers.dev"   # linked from the calendar events

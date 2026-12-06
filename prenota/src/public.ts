@@ -2,6 +2,7 @@
 // here: those are in the separate admin Worker (src/admin.ts), behind Cloudflare Access.
 import { checkBooking, newToken } from './booking-input.ts';
 import { afterChange, syncSlot, type SyncEnv } from './calendar-sync.ts';
+import { oidc } from './oidc.ts';
 import { availability, bookingByToken, cancelBooking, getSettings, getTastings, insertBookingIfRoom, offeredLanguages } from './db.ts';
 import { isLanguage } from './guides.ts';
 import { langOf, tr } from './i18n.ts';
@@ -114,6 +115,9 @@ async function api(request: Request, env: Env, url: URL, ctx: ExecutionContext):
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/.well-known/')) {
+      return (await oidc(url, env)) ?? new Response('Not found', { status: 404 });
+    }
     if (url.pathname.startsWith('/api/')) {
       let res: Response;
       try {
