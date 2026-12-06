@@ -1,17 +1,20 @@
 // Booking page: tasting → party → day → time → details. Talks to the Worker's /api.
 (() => {
   const $ = id => document.getElementById(id);
-  const euro = cents => (cents / 100).toLocaleString('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: cents % 100 ? 2 : 0 });
-  const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
-  const DOW = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
-  const longDate = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const { t, locale } = window.I18N;
+  const i18n = t; // where `t` is a tasting
+  const euro = cents => (cents / 100).toLocaleString(locale, { style: 'currency', currency: 'EUR', minimumFractionDigits: cents % 100 ? 2 : 0 });
+  const monthName = (year, month) => new Date(Date.UTC(year, month, 15)).toLocaleDateString(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  // Monday first; 2024-01-01 was a Monday.
+  const DOW = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i)).toLocaleDateString(locale, { weekday: 'short', timeZone: 'UTC' }).replace('.', ''));
+  const longDate = d => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
   const state = { config: null, tasting: null, month: null, days: new Map(), date: null, time: null, turnstileToken: null };
 
   async function api(path, options) {
-    const res = await fetch(path, options);
+    const res = await fetch(path, { ...options, headers: { ...window.I18N.headers, ...options?.headers } });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || 'Errore di rete. Riprova.');
+    if (!res.ok) throw new Error(body.error || t('networkError'));
     return body;
   }
 
@@ -46,14 +49,14 @@
       b.className = 'tasting';
       b.setAttribute('aria-pressed', 'false');
       const h = Math.floor(t.duration_min / 60), min = t.duration_min % 60;
-      const duration = [h ? `${h} ${h === 1 ? 'ora' : 'ore'}` : '', min ? `${min} minuti` : ''].filter(Boolean).join(' e ');
-      const who = t.teen_discount_pct == null ? `solo adulti, da ${t.min_adults} a ${t.max_adults} persone`
-        : `ragazzi 13–17 anni sconto ${t.teen_discount_pct}%, bambini 0–12 gratis`;
+      const duration = [h ? `${h} ${h === 1 ? i18n('hour') : i18n('hours')}` : '', min ? `${min} ${i18n('minutes')}` : ''].filter(Boolean).join(` ${i18n('and')} `);
+      const who = t.teen_discount_pct == null ? i18n('adultsOnlyMeta', { min: t.min_adults, max: t.max_adults })
+        : i18n('familyMeta', { pct: t.teen_discount_pct });
       b.innerHTML = `<span class="title"><span></span><span class="price"></span></span><p class="meta"></p><p class="desc"></p>`;
       b.querySelector('.title span').textContent = t.name;
-      b.querySelector('.price').textContent = `${euro(t.price_adult_cents)} a persona`;
-      b.querySelector('.meta').textContent = `Durata ${duration} · ${who}`;
-      b.querySelector('.desc').textContent = t.description;
+      b.querySelector('.price').textContent = i18n('perPerson', { price: euro(t.price_adult_cents) });
+      b.querySelector('.meta').textContent = i18n('duration', { duration, who });
+      b.querySelector('.desc').textContent = window.I18N.tastingDescription(t);
       b.addEventListener('click', () => chooseTasting(t, b));
       box.appendChild(b);
     }
@@ -69,8 +72,8 @@
     $('teens-field').hidden = adultsOnly;
     $('children-field').hidden = adultsOnly;
     $('party-hint').textContent = adultsOnly
-      ? `${t.name} è riservata agli adulti: da ${t.min_adults} a ${t.max_adults} persone.`
-      : `Adulti da ${t.min_adults} a ${t.max_adults}.`;
+      ? i18n('adultsOnlyHint', { name: t.name, min: t.min_adults, max: t.max_adults })
+      : i18n('adultsRange', { min: t.min_adults, max: t.max_adults });
     enable('step-party', true);
     enable('step-date', true);
     partyChanged();
@@ -78,7 +81,7 @@
 
   // 2. Party
   function partyChanged() {
-    $('total').innerHTML = `Totale: <strong>${euro(price())}</strong> · da pagare in cantina`;
+    $('total').innerHTML = t('total', { price: euro(price()) });
     renderCalendar();
     if (state.date) renderTimes();
   }
@@ -101,18 +104,18 @@
 
   function dayStatus(date) {
     const d = state.days.get(date);
-    if (!d) return { ok: false, label: 'non disponibile' };
-    if (d.closed) return { ok: false, label: `chiuso: ${d.closed}` };
+    if (!d) return { ok: false, label: t('unavailable') };
+    if (d.closed) return { ok: false, label: t('closed', { reason: d.closed }) };
     const best = Math.max(0, ...d.slots.map(s => s.available));
-    if (best === 0) return { ok: false, label: 'non disponibile' };
-    if (best < guests()) return { ok: false, label: `posti insufficienti per ${guests()} persone` };
-    return { ok: true, label: 'posti disponibili' };
+    if (best === 0) return { ok: false, label: t('unavailable') };
+    if (best < guests()) return { ok: false, label: t('tooFewFor', { n: guests() }) };
+    return { ok: true, label: t('available') };
   }
 
   function renderCalendar() {
     if (!state.month) return;
     const { year, month } = state.month;
-    $('month-label').textContent = `${MONTHS[month]} ${year}`;
+    $('month-label').textContent = monthName(year, month);
     const today = state.config.today;
     const [ty, tm] = today.split('-').map(Number);
     $('prev-month').disabled = year < ty || (year === ty && month <= tm - 1);
@@ -154,7 +157,7 @@
   function renderTimes() {
     const box = $('times');
     box.innerHTML = '';
-    if (!state.date) { $('time-hint').textContent = 'Scegli prima il giorno.'; enable('step-time', false); enable('step-details', false); return; }
+    if (!state.date) { $('time-hint').textContent = t('dayFirst'); enable('step-time', false); enable('step-details', false); return; }
     $('time-hint').textContent = longDate(state.date);
     for (const s of state.days.get(state.date)?.slots ?? []) {
       const b = document.createElement('button');
@@ -162,7 +165,7 @@
       b.className = 'time';
       b.disabled = s.available < guests();
       b.setAttribute('aria-pressed', String(state.time === s.time));
-      b.innerHTML = `<strong>${s.time}</strong><span>${s.available === 0 ? 'completo' : s.available < guests() ? 'posti insufficienti' : `${s.available} posti liberi`}</span>`;
+      b.innerHTML = `<strong>${s.time}</strong><span>${s.available === 0 ? t('full') : s.available < guests() ? t('tooFew') : t('free', { n: s.available })}</span>`;
       b.addEventListener('click', () => {
         state.time = s.time;
         renderTimes();
@@ -185,9 +188,9 @@
     e.preventDefault();
     showMessage('');
     const missing = ['name', 'email', 'phone'].find(id => !$(id).value.trim());
-    if (missing) { showMessage('Compila nome, email e telefono.'); $(missing).focus(); return; }
-    if (!$('privacy').checked) { showMessage('Per prenotare serve il consenso al trattamento dei dati.'); return; }
-    if (state.config.turnstileSiteKey && !state.turnstileToken) { showMessage('Attendi la verifica anti-spam, poi riprova.'); return; }
+    if (missing) { showMessage(t('fillIn')); $(missing).focus(); return; }
+    if (!$('privacy').checked) { showMessage(t('consent')); return; }
+    if (state.config.turnstileSiteKey && !state.turnstileToken) { showMessage(t('waitSpam')); return; }
     $('submit').disabled = true;
     try {
       const { token } = await api('/api/bookings', {
@@ -199,7 +202,7 @@
           privacy: true, turnstileToken: state.turnstileToken,
         }),
       });
-      location.href = `/prenotazione?t=${token}&nuova=1`;
+      location.href = window.I18N.withLang(`/prenotazione?t=${token}&nuova=1`);
     } catch (err) {
       showMessage(err.message);
       $('submit').disabled = false;
@@ -211,7 +214,7 @@
 
   function loadTurnstile(siteKey) {
     window.onTurnstileLoad = () => window.turnstile.render('#turnstile', {
-      sitekey: siteKey, language: 'it',
+      sitekey: siteKey, language: window.I18N.lang,
       callback: token => { state.turnstileToken = token; },
       'expired-callback': () => { state.turnstileToken = null; },
     });

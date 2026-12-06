@@ -80,8 +80,10 @@ export function nextEasterMonday(): string {
 
 /** On the booking page: opens the calendar month of `date` and picks that day. */
 export async function pickDay(page: Page, date: string) {
-  const months = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
-  const label = `${months[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+  // The month as the page names it, in the page's language (as public/booking.js writes it).
+  const lang = await page.locator('html').getAttribute('lang');
+  const locale = { it: 'it-IT', en: 'en-GB', de: 'de-DE' }[lang ?? 'it'] ?? 'it-IT';
+  const label = new Date(`${date.slice(0, 7)}-15T12:00:00Z`).toLocaleDateString(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
   for (let i = 0; i < 8 && (await page.locator('#month-label').textContent()) !== label; i++) {
     await page.locator('#next-month').click();
   }

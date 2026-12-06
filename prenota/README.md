@@ -49,6 +49,11 @@ height to the website, so the frame fits them. Which sites may frame them is set
 `public/_headers`: the website, the CloudCannon preview of its `reservations-management` branch, and the
 website run locally.
 
+**Languages.** The pages are in Italian, English and German: `?lang=en` or `?lang=de` (the website's frame
+passes its page's language), which then stays for the visit, including the confirmation and the guest's
+link. Texts are in `public/i18n.js`, with the tastings' descriptions; the API gives its messages and the
+closing days' names in the language the pages ask for (`src/i18n.ts`). Tasting names stay as they are.
+
 **Staff admin.** Staff can:
 - see bookings by day and time, search them, and open one to see all its details, including the guest's link,
 - change a booking (tasting, day, time, party, contact details, notes): the same rules apply, the price is
@@ -134,6 +139,7 @@ plan, or 7 days on the free plan: `npx wrangler d1 time-travel restore prenota-t
 
 - Emails to guests (confirmation, reminder) and to staff on new bookings.
 - Payment (the shop's checkout Worker could take deposits), and vouchers.
+- **Wanted later:** an option for bookings to be confirmed with a credit card (card details given when booking, as a guarantee), which staff could turn on. Not yet.
 - Private or custom-time visits (the €20 supplement), and the "tailor-made visit" request.
 - Its own address (`prenota.tenutaroveglia.com`), which needs the domain's DNS on Cloudflare.
-- English and German pages.
+- Checking the English and German texts (`public/i18n.js`, `src/i18n.ts`): they're drafts.

@@ -2,6 +2,7 @@
 // here: those are in the separate admin Worker (src/admin.ts), behind Cloudflare Access.
 import { checkBooking, newToken } from './booking-input.ts';
 import { availability, bookingByToken, cancelBooking, getSettings, getTastings, insertBookingIfRoom } from './db.ts';
+import { langOf, tr } from './i18n.ts';
 import { addDays, isInFuture, isValidDate, nowInItaly } from './rules.ts';
 
 export interface Env {
@@ -80,7 +81,9 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const lastDay = addDays(today, settings.horizonDays);
     if (start > lastDay) return json({ days: [] });
     const n = Math.min(days, Math.round((Date.parse(lastDay) - Date.parse(start)) / 86_400_000) + 1);
-    return json({ days: await availability(env.DB, start, n) });
+    const lang = langOf(request);
+    const list = await availability(env.DB, start, n);
+    return json({ days: list.map(d => (d.closed ? { ...d, closed: tr(lang, d.closed) } : d)) });
   }
 
   if (path === '/api/bookings' && method === 'POST') return createBooking(request, env);
@@ -104,12 +107,18 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
+      let res: Response;
       try {
-        return await api(request, env, url);
+        res = await api(request, env, url);
       } catch (err) {
         console.error(err);
-        return problem('Errore del server. Riprova tra poco.', 500);
+        res = problem('Errore del server. Riprova tra poco.', 500);
       }
+      // Messages are written in Italian; give them in the guest's language.
+      const lang = langOf(request);
+      if (res.ok || lang === 'it') return res;
+      const body = (await res.json()) as { error?: string };
+      return problem(tr(lang, body.error ?? ''), res.status);
     }
     return env.ASSETS.fetch(request);
   },
