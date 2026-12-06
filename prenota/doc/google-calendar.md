@@ -95,8 +95,15 @@ organisation **tenutaroveglia.it**.
 
 10. **Share it with the staff**, from the visits account: Google Calendar → Impostazioni →
     "Visite – Tenuta Roveglia" → Condivisione con → Aggiungi persone e gruppi → each staff member,
-    "Visualizza i dettagli degli eventi". They then find it under "Altri calendari". Removing someone
-    later is the same place.
+    "Visualizza i dettagli degli eventi". Removing someone later is the same place.
+
+    Because the calendar's owner is the service account (outside the domain), Google doesn't add it to
+    their list by itself. Each person opens, **signed in with their work account**,
+    `https://calendar.google.com/calendar/r?cid=<calendar ID>` and clicks Add. If their browser is
+    signed in to several Google accounts, the invitation link may open in a personal one and say there's
+    no permission: switch account (the `u/0`, `u/1`… in the address) and try again.
+
+    Shared so far (2026-12-06): one staff member, added to their list and checked.
 
 **Note:** this is the *test* calendar: its events come from the test site's bookings (test data).
 Production gets its own calendar.
