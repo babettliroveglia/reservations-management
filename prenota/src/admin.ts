@@ -4,7 +4,7 @@
 // DEV_ADMIN_EMAIL is set (local development only).
 import { accessEmail } from './access.ts';
 import { checkBooking, newToken } from './booking-input.ts';
-import { afterChange, syncAll, syncFuture, syncSlot, syncStatus, type SyncEnv } from './calendar-sync.ts';
+import { afterChange, setupCalendar, syncAll, syncFuture, syncSlot, syncStatus, type SyncEnv } from './calendar-sync.ts';
 import {
   bookingById, bookingsBetween, calendarDays, cancelBooking, getClosures, getSettings, getTastings, insertBookingIfRoom,
   updateBookingIfRoom, visitsWithoutGuide,
@@ -240,6 +240,17 @@ async function api(request: Request, env: Env, url: URL, staff: string, ctx: Exe
 
   // The shared Google calendar: its state, and a full sync on request (admins).
   if (path === '/api/gcal' && method === 'GET') return json(await syncStatus(env));
+  if (path === '/api/gcal/setup' && method === 'POST') {
+    if (!admin) return problem(ONLY_ADMIN, 403);
+    const body = (await request.json().catch(() => null)) as { owner?: unknown } | null;
+    const owner = typeof body?.owner === 'string' ? body.owner.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner)) return problem('Indica l’indirizzo email dell’account Google.');
+    try {
+      return json({ ...(await setupCalendar(env, owner)), ...(await syncStatus(env)) });
+    } catch (err) {
+      return problem(`Creazione del calendario non riuscita: ${(err as Error).message}`, 502);
+    }
+  }
   if (path === '/api/gcal/sync' && method === 'POST') {
     if (!admin) return problem(ONLY_ADMIN, 403);
     try {

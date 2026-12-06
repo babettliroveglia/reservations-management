@@ -24,9 +24,8 @@ enabled = true
 #   GCAL_SIGNING_KEY       the key the Workers sign Google sign-ins with (README.md, "Google Calendar")
 [vars]
 # TURNSTILE_SITE_KEY = "..."
-# The staff's shared Google calendar, keyless (README.md, "Google Calendar"); GCAL_CALENDAR_ID empty:
-# not connected. Same in wrangler.admin.toml.
-GCAL_CALENDAR_ID = ""
+# The staff's shared Google calendar, keyless (doc/google-calendar.md). The calendar itself is created
+# from the staff pages, and its ID kept in the database. Same in wrangler.admin.toml.
 GCAL_ISSUER = "https://prenota-test.tenutaroveglia.workers.dev"
 GCAL_AUDIENCE = "//iam.googleapis.com/projects/845146133750/locations/global/workloadIdentityPools/prenota/providers/cloudflare-test"
 GCAL_SERVICE_ACCOUNT = "prenota@tenutaroveglia-prenota.iam.gserviceaccount.com"

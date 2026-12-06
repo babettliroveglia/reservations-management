@@ -416,10 +416,26 @@
   function showGcal(s) {
     const when = s.lastSync ? stamp(s.lastSync) : 'mai';
     $('gcal-status').textContent = !s.configured
-      ? 'Non ancora collegato: vedi README.md, "Google Calendar".'
-      : `Calendario: ${s.calendarId}. Ultimo aggiornamento: ${when}.${s.lastError ? ` Ultimo errore: ${s.lastError}` : ''}`;
-    $('gcal-sync').disabled = !s.configured;
+      ? 'Non ancora collegato: vedi doc/google-calendar.md.'
+      : !s.calendarId
+        ? 'Collegato a Google; il calendario non è ancora stato creato.'
+        : `Calendario: ${s.calendarId}${s.owner ? `, condiviso con ${s.owner}` : ''}. Ultimo aggiornamento: ${when}.${s.lastError ? ` Ultimo errore: ${s.lastError}` : ''}`;
+    $('gcal-setup-form').hidden = !(s.configured && !s.calendarId);
+    $('gcal-sync').hidden = !s.calendarId;
+    $('gcal-sync').disabled = !s.calendarId;
   }
+  $('gcal-setup-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    message('gcal-message', '');
+    const button = e.submitter;
+    button.disabled = true;
+    try {
+      const r = await api('/api/gcal/setup', 'POST', { owner: $('gcal-owner').value.trim() });
+      showGcal(r);
+      message('gcal-message', `Calendario creato e condiviso; ${r.updated} orari inviati.`, 'ok');
+    } catch (err) { message('gcal-message', err.message, 'error'); loadGcal(); }
+    finally { button.disabled = false; }
+  });
   async function loadGcal() {
     try { showGcal(await api('/api/gcal')); } catch (err) { $('gcal-status').textContent = err.message; }
   }

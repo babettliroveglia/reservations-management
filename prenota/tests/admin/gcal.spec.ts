@@ -19,10 +19,18 @@ const ISSUER = local('GCAL_ISSUER'), AUDIENCE = local('GCAL_AUDIENCE'), ACCOUNT 
 
 interface GEvent { id: string; summary: string; description: string; status: string; start: { dateTime: string; timeZone: string }; end: { dateTime: string }; extendedProperties: { private: Record<string, string> } }
 const events = new Map<string, GEvent>();
-const google = { failing: false, signIns: 0, refused: [] as string[] };
+const google = { failing: false, signIns: 0, refused: [] as string[], created: [] as { id: string; summary: string; timeZone: string }[], shared: [] as { calendar: string; role: string; email: string }[] };
 let server: Server;
-// New tokens each run: the Workers remember the last one, and must sign in again when it's refused.
-const federated = `federated-${Date.now()}`, token = `calendar-${Date.now()}`;
+// New tokens each run: the Workers remember the last ones, and must sign in again when they're refused.
+// One per scope, to check each call asks for no more than it needs.
+const run = Date.now();
+const federated = `federated-${run}`;
+const tokens: Record<string, string> = {
+  'https://www.googleapis.com/auth/calendar.events': `events-${run}`,
+  'https://www.googleapis.com/auth/calendar': `calendars-${run}`,
+};
+/** Calendars this stand-in knows: made this run, or by an earlier run (the local database remembers them). */
+const knownCalendar = (id: string) => google.created.some(c => c.id === id) || id.startsWith('c_test');
 
 /** Checks the Worker's own token like Google's token exchange: through its published key. */
 async function refusal(jwt: string): Promise<string | null> {
@@ -64,12 +72,30 @@ test.beforeAll(async () => {
     }
     if (decodeURIComponent(url.pathname) === `/iam/projects/-/serviceAccounts/${ACCOUNT}:generateAccessToken` && req.method === 'POST') {
       if (req.headers.authorization !== `Bearer ${federated}`) return send(401, { error: 'unauthenticated' });
-      if (!JSON.parse(body).scope?.includes('https://www.googleapis.com/auth/calendar.events')) return send(400, { error: 'scope' });
-      return send(200, { accessToken: token, expireTime: new Date(Date.now() + 3600_000).toISOString() });
+      const scope = JSON.parse(body).scope;
+      if (scope?.length !== 1 || !tokens[scope[0]]) return send(400, { error: 'scope' });
+      return send(200, { accessToken: tokens[scope[0]], expireTime: new Date(Date.now() + 3600_000).toISOString() });
     }
-    if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
+    const auth = req.headers.authorization ?? '';
+    const wide = auth === `Bearer ${tokens['https://www.googleapis.com/auth/calendar']}`;
+    if (!wide && auth !== `Bearer ${tokens['https://www.googleapis.com/auth/calendar.events']}`) return send(401, { error: 'unauthenticated' });
+    if (url.pathname === '/calendar/v3/calendars' && req.method === 'POST') {
+      if (!wide) return send(403, { error: 'insufficient scope' });
+      const c = { ...JSON.parse(body), id: `c_test${run}${google.created.length}@group.calendar.google.com` };
+      google.created.push(c);
+      return send(200, c);
+    }
+    const acl = /^\/calendar\/v3\/calendars\/([^/]+)\/acl$/.exec(url.pathname);
+    if (acl && req.method === 'POST') {
+      if (!wide) return send(403, { error: 'insufficient scope' });
+      const { role, scope } = JSON.parse(body);
+      google.shared.push({ calendar: decodeURIComponent(acl[1]), role, email: scope.value });
+      return send(200, {});
+    }
+    // Everyday work must manage with the events-only token.
+    if (wide) return send(400, { error: 'events used the wide scope' });
     const m = /^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/?]+))?$/.exec(url.pathname);
-    if (!m || decodeURIComponent(m[1]) !== 'test-calendar@local.invalid') return send(404, { error: 'not found' });
+    if (!m || !knownCalendar(decodeURIComponent(m[1]))) return send(404, { error: 'not found' });
     const id = m[2];
     if (req.method === 'GET' && !id) {
       const [k, v] = (url.searchParams.get('privateExtendedProperty') ?? '').split('=');
@@ -98,6 +124,37 @@ const live = (date: string, time: string) => {
 };
 
 test.describe('Google calendar', { annotation: { type: 'area', description: 'Google Calendar' } }, () => {
+  test.describe.configure({ mode: 'serial' });
+
+  test('an admin creates the calendar: the service account makes it, shares it with the visits account as co-owner, and sends the visits', { tag: ['@high'] }, async ({ page, request }) => {
+    const before = await (await request.get(`${ADMIN_URL}/api/gcal`)).json();
+    if (before.calendarId) {
+      // The local database already has one from an earlier run: a second is refused.
+      const again = await request.post(`${ADMIN_URL}/api/gcal/setup`, { data: { owner: 'visite@example.invalid' } });
+      expect(again.ok()).toBeFalsy();
+      expect((await again.json()).error).toContain('esiste già');
+      expect(google.created).toEqual([]);
+      return;
+    }
+    await page.goto(`${ADMIN_URL}/`);
+    await page.getByRole('tab', { name: 'Impostazioni' }).click();
+    await expect(page.locator('#gcal-status')).toContainText('non è ancora stato creato');
+    await expect(page.getByRole('button', { name: 'Sincronizza ora' })).toBeHidden();
+    await page.getByLabel('Account Google co-proprietario').fill('visite@example.invalid');
+    await page.getByRole('button', { name: 'Crea il calendario' }).click();
+    await expect(page.locator('#gcal-message')).toContainText('Calendario creato e condiviso', { timeout: 60_000 });
+    expect(google.created).toEqual([expect.objectContaining({ summary: 'Visite – Tenuta Roveglia', timeZone: 'Europe/Rome' })]);
+    expect(google.shared).toEqual([{ calendar: google.created[0].id, role: 'owner', email: 'visite@example.invalid' }]);
+    await expect(page.locator('#gcal-status')).toContainText(google.created[0].id);
+    await expect(page.getByRole('button', { name: 'Sincronizza ora' })).toBeVisible();
+    await expect(page.locator('#gcal-setup-form')).toBeHidden();
+  });
+
+  test('only admins can create the calendar', { tag: ['@medium'] }, async ({ request }) => {
+    const res = await request.post(`${ADMIN_URL}/api/gcal/setup`, { headers: { 'x-dev-staff': 'guida.x@example.invalid' }, data: { owner: 'x@example.invalid' } });
+    expect(res.status()).toBe(403);
+  });
+
   test('a guest\'s booking appears in the staff calendar, signed in as the service account, and goes when cancelled', { tag: ['@high'] }, async ({ request }) => {
     const date = await emptyDay(request);
     const name = `Calendario ${Date.now()}`;

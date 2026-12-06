@@ -4,8 +4,8 @@ The booking system writes the visits into a shared Google Workspace calendar tha
 own Google Calendar. How the code does it: the main README, "Google Calendar". This file records the
 setup in Google.
 
-**Status (2026-12-06):** Google Cloud side done, code deployed. **Still to do:** create and share the
-calendar (step 8), then set its ID (step 9).
+**Status (2026-12-06):** working end to end on the test site. The calendar exists, the visits account
+co-owns it and shows it. **Still to do:** share it with the staff (step 10).
 
 ## Decisions
 
@@ -13,7 +13,13 @@ calendar (step 8), then set its ID (step 9).
   free, no Workspace licence, no mailbox, and it can only change calendars shared with it. Rejected:
   signing in as the shared visits account (its mailbox would be exposed if the sign-in leaked) and a
   new paid user `visit-booking-service@`.
-- **The calendar belongs to the shared visits account**, so it doesn't disappear when someone leaves.
+- **The calendar is created by the service account, with the shared visits account as co-owner.**
+  First tried the other way round (the visits account creates it and shares it with the service
+  account): the Workspace only lets outside addresses *view* its users' calendars ("Apporta modifiche"
+  is greyed out), and the service account's address is outside the domain. Rejected alternatives:
+  allowing outsiders to edit calendars (a Workspace-wide setting, for every user) and domain-wide
+  delegation (the service account could then edit any user's calendar events). As co-owner, the
+  visits account can manage and share the calendar, so it doesn't depend on any one person.
 - **Keyless.** The organisation blocks service account keys (`iam.disableServiceAccountKeyCreation`,
   on by default for newer Google Cloud organisations), and we kept the block. Instead the Workers sign
   their own short-lived tokens with a key kept only in Cloudflare, and Google is set up to trust them
@@ -72,15 +78,28 @@ organisation **tenutaroveglia.it**.
    Settings in both `wrangler.toml` and `wrangler.admin.toml`: `GCAL_ISSUER`, `GCAL_AUDIENCE` (step
    5), `GCAL_SERVICE_ACCOUNT` (step 3), `STAFF_URL`. Deployed.
 
+## The calendar
+
+8. **Created from the staff pages** (2026-12-06): Impostazioni → Calendario Google → "Account Google
+   co-proprietario" = the shared visits account → **Crea il calendario**. The service account created
+   "Visite – Tenuta Roveglia" (time zone Rome), made the visits account co-owner (Google emails it),
+   and sent the visits already booked. Its ID is kept in the database (setting `gcal_calendar_id`) and
+   shown there; it isn't a deploy setting. The form only appears while no calendar exists.
+   (An empty calendar of the same name made by hand in the visits account in the first attempt was
+   deleted.)
+9. **Added to the visits account's list:** Google Calendar (as the visits account) → the link
+   `https://calendar.google.com/calendar/r?cid=<calendar ID>` → Aggiungi. (Or from the invitation
+   email Google sent.)
+
 ## Still to do
 
-8. **The calendar**, in Google Calendar signed in as the shared visits account: create "Visite –
-   Tenuta Roveglia"; share it with the staff, and with
-   `prenota@tenutaroveglia-prenota.iam.gserviceaccount.com` with **Make changes to events**.
-9. **Its ID** (calendar settings → Integrate calendar → Calendar ID) into `GCAL_CALENDAR_ID` in both
-   wrangler files; deploy; then staff pages → Impostazioni → Calendario Google → **Sincronizza ora**.
-   That's the first end-to-end test with real Google; if Google refuses, the error shown there says
-   whether it was the token exchange or the service account step.
+10. **Share it with the staff**, from the visits account: Google Calendar → Impostazioni →
+    "Visite – Tenuta Roveglia" → Condivisione con → Aggiungi persone e gruppi → each staff member,
+    "Visualizza i dettagli degli eventi". They then find it under "Altri calendari". Removing someone
+    later is the same place.
+
+**Note:** this is the *test* calendar: its events come from the test site's bookings (test data).
+Production gets its own calendar.
 
 ## Later
 
@@ -92,5 +111,5 @@ organisation **tenutaroveglia.it**.
 ## Undoing it
 
 Delete the provider and pool (Workload Identity Federation), the service account, and if wanted the
-project; `wrangler secret delete GCAL_SIGNING_KEY` on both Workers; empty `GCAL_CALENDAR_ID`. The
+project; `wrangler secret delete GCAL_SIGNING_KEY` on both Workers; delete the calendar and the `gcal_calendar_id` setting. The
 sync stops by itself when not configured.

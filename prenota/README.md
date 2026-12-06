@@ -164,27 +164,10 @@ token (RFC 8693 token exchange), which then acts as the service account for an h
 (the public key) and `src/calendar-sync.ts` (what goes in the calendar; only changes are sent,
 remembered in `gcal_events`).
 
-Set up for the trial (Google project `tenutaroveglia-prenota`, number 845146133750, done 2026-12-06):
-1. APIs enabled: Google Calendar, IAM, IAM Service Account Credentials, Security Token Service.
-2. Service account `prenota@tenutaroveglia-prenota.iam.gserviceaccount.com`, no roles, no keys.
-3. Workload identity pool `prenota`, OIDC provider `cloudflare-test`: issuer
-   `https://prenota-test.tenutaroveglia.workers.dev`, default audience, mapping
-   `google.subject = assertion.sub`, condition `assertion.sub == 'prenota'`.
-4. On the service account, the pool's subject `prenota` may act as it (Workload Identity User; pool →
-   Grant access → service account impersonation).
-5. `GCAL_SIGNING_KEY` in both Workers: an RSA private key as JWK, generated once and never kept
-   elsewhere. To replace it, generate a new one the same way and `wrangler secret put` it into both;
-   Google picks up the new public key by itself.
-6. `GCAL_ISSUER`, `GCAL_AUDIENCE`, `GCAL_SERVICE_ACCOUNT` and `GCAL_CALENDAR_ID` in both
-   `wrangler.toml` and `wrangler.admin.toml`.
-
-Still to do: in Google Calendar, signed in as the shared visits account, create the calendar "Visite –
-Tenuta Roveglia", share it with the staff and with the service account (**Make changes to events**),
-and put its Calendar ID (Settings → Integrate calendar) into `GCAL_CALENDAR_ID`. Deploy, then on the
-staff pages: Impostazioni → Calendario Google → **Sincronizza ora**.
-
-For production, add a second provider for the production booking Worker's address (its own issuer),
-with its own signing key.
+The calendar is created once from the staff pages (Impostazioni → Calendario Google → Crea il
+calendario): the service account makes it and shares it with a Google account as co-owner, who then
+shares it with the staff. Its ID is kept in the database. The whole setup, step by step:
+[doc/google-calendar.md](doc/google-calendar.md).
 
 If Google is unreachable, bookings still go through; the problem is shown under Impostazioni, and
 "Sincronizza ora" catches up. **Later**, to invite each guide to their own visits: a Workspace admin

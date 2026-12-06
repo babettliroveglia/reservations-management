@@ -20,7 +20,6 @@ if ! grep -q '^GCAL_SIGNING_KEY=' .dev.vars 2>/dev/null; then
       'GCAL_ISSUER=http://localhost:8787',
       'GCAL_AUDIENCE=//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/prenota/providers/local',
       'GCAL_SERVICE_ACCOUNT=prenota@local.invalid',
-      'GCAL_CALENDAR_ID=test-calendar@local.invalid',
       'GCAL_API_BASE=http://127.0.0.1:8092/calendar/v3',
       'GCAL_STS_URL=http://127.0.0.1:8092/sts',
       'GCAL_IAM_URL=http://127.0.0.1:8092/iam',

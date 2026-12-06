@@ -17,7 +17,8 @@ export interface GcalEnv {
   GCAL_AUDIENCE?: string;
   /** The service account to act as. */
   GCAL_SERVICE_ACCOUNT?: string;
-  /** The shared calendar's ID ("…@group.calendar.google.com"). */
+  /** The calendar's ID ("…@group.calendar.google.com"): not a setting; kept in the database once the
+   * calendar is created (src/calendar-sync.ts) and filled in from there. */
   GCAL_CALENDAR_ID?: string;
   /** Local tests only: a stand-in for Google. */
   GCAL_API_BASE?: string;
@@ -36,10 +37,13 @@ export interface CalendarEvent {
 
 /** The subject Google is told to trust (its attribute condition). */
 export const SUBJECT = 'prenota';
-const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+/** Everyday work: events only. Creating and sharing the calendar (once) needs the wider scope. */
+const EVENTS = 'https://www.googleapis.com/auth/calendar.events';
+const CALENDARS = 'https://www.googleapis.com/auth/calendar';
 
-export const gcalConfigured = (env: GcalEnv) =>
-  Boolean(env.GCAL_SIGNING_KEY && env.GCAL_ISSUER && env.GCAL_AUDIENCE && env.GCAL_SERVICE_ACCOUNT && env.GCAL_CALENDAR_ID);
+/** Whether the Workers can sign in to Google at all. */
+export const canSignIn = (env: GcalEnv) =>
+  Boolean(env.GCAL_SIGNING_KEY && env.GCAL_ISSUER && env.GCAL_AUDIENCE && env.GCAL_SERVICE_ACCOUNT);
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64urlText = (text: string) => b64url(new TextEncoder().encode(text));
@@ -62,12 +66,13 @@ async function ownToken(env: GcalEnv): Promise<string> {
   return `${unsigned}.${b64url(signature)}`;
 }
 
-let cached: { key: string; token: string; expires: number } | null = null;
+const cache = new Map<string, { token: string; expires: number }>();
 
-async function accessToken(env: GcalEnv): Promise<string> {
+async function accessToken(env: GcalEnv, scope: string): Promise<string> {
   const now = Date.now();
-  const cacheKey = `${env.GCAL_AUDIENCE} ${env.GCAL_SERVICE_ACCOUNT}`;
-  if (cached && cached.key === cacheKey && cached.expires > now + 60_000) return cached.token;
+  const cacheKey = `${env.GCAL_AUDIENCE} ${env.GCAL_SERVICE_ACCOUNT} ${scope}`;
+  const cached = cache.get(cacheKey);
+  if (cached && cached.expires > now + 60_000) return cached.token;
 
   // 1. Our token for a federated Google token (RFC 8693).
   const sts = await fetch(env.GCAL_STS_URL ?? 'https://sts.googleapis.com/v1/token', {
@@ -90,27 +95,31 @@ async function accessToken(env: GcalEnv): Promise<string> {
   const res = await fetch(`${iam}/projects/-/serviceAccounts/${encodeURIComponent(env.GCAL_SERVICE_ACCOUNT!)}:generateAccessToken`, {
     method: 'POST',
     headers: { authorization: `Bearer ${federated}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ scope: [SCOPE], lifetime: '3600s' }),
+    body: JSON.stringify({ scope: [scope], lifetime: '3600s' }),
   });
   if (!res.ok) throw new Error(`Google sign-in (service account) failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
   const body = (await res.json()) as { accessToken: string; expireTime: string };
-  cached = { key: cacheKey, token: body.accessToken, expires: Date.parse(body.expireTime) };
+  cache.set(cacheKey, { token: body.accessToken, expires: Date.parse(body.expireTime) });
   return body.accessToken;
 }
 
-async function call(env: GcalEnv, method: string, path: string, body?: unknown): Promise<Response> {
+async function request(env: GcalEnv, method: string, path: string, body: unknown, scope: string): Promise<Response> {
   const base = env.GCAL_API_BASE ?? 'https://www.googleapis.com/calendar/v3';
-  const send = async () => fetch(`${base}/calendars/${encodeURIComponent(env.GCAL_CALENDAR_ID!)}${path}`, {
+  const send = async () => fetch(`${base}${path}`, {
     method,
-    headers: { authorization: `Bearer ${await accessToken(env)}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: { authorization: `Bearer ${await accessToken(env, scope)}`, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const res = await send();
   if (res.status !== 401) return res;
   // The remembered sign-in was refused (expired or revoked early): sign in again, once.
-  cached = null;
+  cache.clear();
   return send();
 }
+
+/** A call about the calendar's events. */
+const call = (env: GcalEnv, method: string, path: string, body?: unknown) =>
+  request(env, method, `/calendars/${encodeURIComponent(env.GCAL_CALENDAR_ID!)}${path}`, body, EVENTS);
 
 const fail = async (what: string, res: Response) => new Error(`Google Calendar ${what}: ${res.status} ${(await res.text()).slice(0, 200)}`);
 
@@ -143,4 +152,18 @@ export async function listEventIds(env: GcalEnv, mark: string, from: string): Pr
     pageToken = body.nextPageToken ?? '';
   } while (pageToken);
   return ids;
+}
+
+/** Creates a calendar owned by the service account; returns its ID. Once, from the admin. */
+export async function createCalendar(env: GcalEnv, summary: string, description: string, timeZone: string): Promise<string> {
+  const res = await request(env, 'POST', '/calendars', { summary, description, timeZone }, CALENDARS);
+  if (!res.ok) throw await fail('create calendar', res);
+  return ((await res.json()) as { id: string }).id;
+}
+
+/** Shares a calendar with someone (Google emails them); role "owner" lets them manage it and share it further. */
+export async function shareCalendar(env: GcalEnv, calendarId: string, email: string, role: 'owner' | 'writer' | 'reader'): Promise<void> {
+  const res = await request(env, 'POST', `/calendars/${encodeURIComponent(calendarId)}/acl?sendNotifications=true`,
+    { role, scope: { type: 'user', value: email } }, CALENDARS);
+  if (!res.ok) throw await fail('share calendar', res);
 }

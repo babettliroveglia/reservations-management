@@ -11,7 +11,7 @@ production, repeat with these changes:
 | Staff login | Access on the test staff Worker | Access on the production staff Worker, same team `tenutaroveglia` and policy "Prenota staff"; new `ACCESS_AUD` |
 | Admins | `ADMIN_EMAILS` on the test Worker | Set again on the production Worker |
 | Bot check | none | Turnstile, required |
-| Google Calendar | provider `cloudflare-test`, issuer the test Worker | **New provider** in pool `prenota` with the production booking Worker's address as issuer; **new signing key** for the production Workers; its own `GCAL_AUDIENCE`; a separate calendar, so test bookings never appear in the real one |
+| Google Calendar | provider `cloudflare-test`, issuer the test Worker | **New provider** in pool `prenota` with the production booking Worker's address as issuer; **new signing key** for the production Workers; its own `GCAL_AUDIENCE`; its own calendar, created from the production staff pages, so test bookings never appear in the real one (the production database starts without a calendar) |
 | Website | CloudCannon preview stable-freeze | The live site, with `PUBLIC_BOOKING_URL` set to the production address |
 | Checkout | `checkout-test`, Stripe test keys | Production checkout, live keys set as secrets by the owner |
 | Emails | none | Guest and staff notifications (not built yet; needs a sender and provider) |

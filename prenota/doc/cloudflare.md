@@ -55,7 +55,7 @@ npx wrangler secret put ADMIN_EMAILS -c wrangler.admin.toml
 ### Settings (`[vars]`, in the repo, not secret)
 
 - Admin: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` (staff login, below), `PUBLIC_URL`.
-- Both: `GCAL_CALENDAR_ID`, `GCAL_ISSUER`, `GCAL_AUDIENCE`, `GCAL_SERVICE_ACCOUNT`, `STAFF_URL`
+- Both: `GCAL_ISSUER`, `GCAL_AUDIENCE`, `GCAL_SERVICE_ACCOUNT`, `STAFF_URL`
   (Google Calendar).
 
 ## Staff login: Zero Trust and Access

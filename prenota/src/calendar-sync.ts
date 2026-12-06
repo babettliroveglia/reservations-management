@@ -3,7 +3,7 @@
 // the background (a failure never stops a booking), and in full from the admin ("Sincronizza ora") or
 // after availability changes, since those can change which guide leads which visit.
 import { bookingsBetween, calendarDays, getSettings, getTastings } from './db.ts';
-import { deleteEvent, gcalConfigured, listEventIds, putEvent, type CalendarEvent, type GcalEnv } from './gcal.ts';
+import { canSignIn, createCalendar, deleteEvent, listEventIds, putEvent, shareCalendar, type CalendarEvent, type GcalEnv } from './gcal.ts';
 import { addDays, nowInItaly, TIME_ZONE } from './rules.ts';
 
 export interface SyncEnv extends GcalEnv {
@@ -139,10 +139,23 @@ async function recorded<T extends { updated: number; removed: number }>(env: Syn
   }
 }
 
+// The calendar belongs to the service account, which created it from the admin ("Crea il calendario",
+// setupCalendar below) and shared it with the shared visits account as co-owner; its ID is kept here.
+const calendarIdOf = (env: SyncEnv) =>
+  env.DB.prepare(`SELECT value FROM settings WHERE key = 'gcal_calendar_id'`).first<string>('value');
+
+/** The env with the calendar filled in, or null if there's nothing to sync to yet. */
+async function connected(env: SyncEnv): Promise<SyncEnv | null> {
+  if (!canSignIn(env)) return null;
+  const id = await calendarIdOf(env);
+  return id ? { ...env, GCAL_CALENDAR_ID: id } : null;
+}
+
 /** After a booking at one time changes: that day. Never throws; problems are recorded for the admin. */
 export async function syncSlot(env: SyncEnv, date: string, _time?: string): Promise<void> {
-  if (!gcalConfigured(env)) return;
-  await recorded(env, () => syncRange(env, date, date, false)).catch(() => {});
+  const e = await connected(env);
+  if (!e) return;
+  await recorded(e, () => syncRange(e, date, date, false)).catch(() => {});
 }
 
 // Changes to availability or settings can move guides across every future visit: those re-check all of
@@ -151,14 +164,16 @@ let running: Promise<void> | null = null;
 let again = false;
 
 export function syncFuture(env: SyncEnv): Promise<void> {
-  if (!gcalConfigured(env)) return Promise.resolve();
+  if (!canSignIn(env)) return Promise.resolve();
   if (running) { again = true; return running; }
   running = (async () => {
     do {
       again = false;
+      const e = await connected(env);
+      if (!e) return;
       const today = nowInItaly().date;
-      const { horizonDays } = await getSettings(env.DB);
-      await recorded(env, () => syncRange(env, today, addDays(today, horizonDays + 365), false)).catch(() => {});
+      const { horizonDays } = await getSettings(e.DB);
+      await recorded(e, () => syncRange(e, today, addDays(today, horizonDays + 365), false)).catch(() => {});
     } while (again);
   })().finally(() => { running = null; });
   return running;
@@ -166,7 +181,10 @@ export function syncFuture(env: SyncEnv): Promise<void> {
 
 /** "Sincronizza ora": sends every future event again, and removes any of ours Google has that we don't. */
 export async function syncAll(env: SyncEnv): Promise<{ updated: number; removed: number }> {
-  if (!gcalConfigured(env)) throw new Error('Il calendario Google non è configurato.');
+  if (!canSignIn(env)) throw new Error('Il collegamento a Google non è configurato.');
+  const connectedEnv = await connected(env);
+  if (!connectedEnv) throw new Error('Il calendario Google non è ancora stato creato.');
+  env = connectedEnv;
   return recorded(env, async () => {
     const today = nowInItaly().date;
     const { horizonDays } = await getSettings(env.DB);
@@ -181,8 +199,34 @@ export async function syncAll(env: SyncEnv): Promise<{ updated: number; removed:
 
 /** The sync's state, for the admin. */
 export async function syncStatus(env: SyncEnv) {
-  const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('gcal_last_sync', 'gcal_last_error')`)
+  const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('gcal_last_sync', 'gcal_last_error', 'gcal_calendar_id', 'gcal_owner')`)
     .all<{ key: string; value: string }>();
   const get = (k: string) => results.find(r => r.key === k)?.value || null;
-  return { configured: gcalConfigured(env), calendarId: env.GCAL_CALENDAR_ID ?? null, lastSync: get('gcal_last_sync'), lastError: get('gcal_last_error') };
+  return {
+    configured: canSignIn(env), serviceAccount: env.GCAL_SERVICE_ACCOUNT ?? null,
+    calendarId: get('gcal_calendar_id'), owner: get('gcal_owner'), lastSync: get('gcal_last_sync'), lastError: get('gcal_last_error'),
+  };
+}
+
+export const CALENDAR_NAME = 'Visite – Tenuta Roveglia';
+
+/**
+ * Once, from the admin: the service account creates the calendar (so it can write to it; the Workspace
+ * lets outside addresses only view its own calendars) and makes the given Google account co-owner, who
+ * then shares it with the staff the usual Google way. Then sends every future visit.
+ */
+export async function setupCalendar(env: SyncEnv, owner: string): Promise<{ updated: number; removed: number }> {
+  if (!canSignIn(env)) throw new Error('Il collegamento a Google non è configurato.');
+  if (await calendarIdOf(env)) throw new Error('Il calendario esiste già.');
+  const id = await createCalendar(env, CALENDAR_NAME,
+    'Visite prenotate, scritte automaticamente dal sistema di prenotazione (prenota). Non modificare a mano: le modifiche vengono sovrascritte.',
+    TIME_ZONE);
+  // Remembered straight away, so a problem sharing it never leads to a second calendar.
+  await env.DB.batch([
+    env.DB.prepare(SET).bind('gcal_calendar_id', id),
+    env.DB.prepare('DELETE FROM gcal_events'),
+  ]);
+  await shareCalendar({ ...env, GCAL_CALENDAR_ID: id }, id, owner, 'owner');
+  await env.DB.prepare(SET).bind('gcal_owner', owner).run();
+  return syncAll(env);
 }

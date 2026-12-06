@@ -110,6 +110,12 @@
       <h2 class="section">Calendario Google</h2>
       <p class="hint">Le visite prenotate compaiono nel calendario condiviso dello staff, aggiornate a ogni modifica.</p>
       <p id="gcal-status"></p>
+      <form id="gcal-setup-form" hidden>
+        <p class="hint">Il calendario viene creato dal sistema di prenotazione, che lo condivide con l’account Google
+          indicato qui come co-proprietario. Da quell’account lo si condivide poi con lo staff, come al solito in Google Calendar.</p>
+        <label>Account Google co-proprietario <input type="email" id="gcal-owner" required placeholder="nome@tenutaroveglia.it"></label>
+        <button type="submit">Crea il calendario</button>
+      </form>
       <button type="button" class="secondary" id="gcal-sync">Sincronizza ora</button>
       <div id="gcal-message" role="status"></div>
     </section>
