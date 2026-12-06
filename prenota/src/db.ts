@@ -74,6 +74,39 @@ export async function availability(db: D1Database, from: string, days: number): 
   return out;
 }
 
+export interface CalendarDay {
+  date: string;
+  /** Why the day is closed (Sunday, a holiday, a closure staff added), or null. */
+  closed: string | null;
+  /** Each start time, with confirmed guests and bookings. Times no longer in the settings appear if they have bookings. */
+  slots: { time: string; guests: number; bookings: number }[];
+}
+
+/** For the staff calendar: every day from `from` to `to`, past days included. */
+export async function calendarDays(db: D1Database, from: string, to: string): Promise<{ capacity: number; days: CalendarDay[] }> {
+  const [settings, closures, { results }] = await Promise.all([
+    getSettings(db), getClosures(db, from, to),
+    db.prepare(`SELECT date, time, SUM(guests) AS guests, COUNT(*) AS bookings FROM bookings
+                WHERE status = 'confirmed' AND date BETWEEN ?1 AND ?2 GROUP BY date, time`)
+      .bind(from, to).all<{ date: string; time: string; guests: number; bookings: number }>(),
+  ]);
+  const booked = new Map(results.map(r => [`${r.date} ${r.time}`, r]));
+  const days: CalendarDay[] = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const closed = closedReason(date, closures);
+    const extra = results.filter(r => r.date === date && !settings.slotTimes.includes(r.time)).map(r => r.time);
+    const times = closed ? extra : [...settings.slotTimes, ...extra];
+    days.push({
+      date, closed,
+      slots: [...new Set(times)].sort().map(time => {
+        const b = booked.get(`${date} ${time}`);
+        return { time, guests: b?.guests ?? 0, bookings: b?.bookings ?? 0 };
+      }),
+    });
+  }
+  return { capacity: settings.slotCapacity, days };
+}
+
 export interface NewBooking {
   token: string; date: string; time: string; tasting_id: string;
   adults: number; teens: number; children: number; guests: number;

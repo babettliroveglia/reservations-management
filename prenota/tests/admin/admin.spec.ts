@@ -3,7 +3,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import {
-  ADMIN_URL, BASE_URL, IS_LOCAL, LOCKED_ADMIN_URL, availability, book, bookingBody, emptyDay, slotCapacity,
+  ADMIN_URL, BASE_URL, IS_LOCAL, LOCKED_ADMIN_URL, availability, book, bookingBody, emptyDay, slotCapacity, today,
 } from '../helpers';
 
 /** In the admin's booking list, shows just one day. */
@@ -24,7 +24,7 @@ test.describe('Admin access', { annotation: { type: 'area', description: 'Admin'
     annotation: { type: 'fix', description: 'The admin Worker must check the Access token on every request (src/admin.ts, src/access.ts).' },
   }, async ({ request }) => {
     test.skip(!IS_LOCAL, 'Uses the local locked admin');
-    for (const path of ['/', '/admin.js', '/api/me', '/api/bookings', '/api/bookings/1', '/api/settings']) {
+    for (const path of ['/', '/admin.js', '/api/me', '/api/bookings', '/api/bookings/1', '/api/settings', '/api/calendar?from=2030-01-01&to=2030-01-31']) {
       expect((await request.get(`${LOCKED_ADMIN_URL}${path}`)).status(), path).toBe(403);
     }
     // A made-up login token doesn't get in either.
@@ -213,10 +213,86 @@ test.describe('Staff tasks', { annotation: { type: 'area', description: 'Admin' 
     tag: ['@medium', '@a11y'],
   }, async ({ page }) => {
     await page.goto(`${ADMIN_URL}/`);
-    for (const tab of ['Prenotazioni', 'Chiusure', 'Impostazioni']) await expect(page.getByRole('tab', { name: tab })).toBeVisible();
+    for (const tab of ['Prenotazioni', 'Calendario', 'Chiusure', 'Impostazioni']) await expect(page.getByRole('tab', { name: tab })).toBeVisible();
     const scan = async () => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()).violations.map(v => `${v.id}: ${v.nodes.length}`);
     expect(await scan()).toEqual([]);
+    await page.getByRole('tab', { name: 'Calendario' }).click();
+    await page.getByRole('button', { name: 'Oggi' }).click();
+    await expect(page.locator('#cal-day h2')).toBeVisible();
+    expect(await scan()).toEqual([]);
+    await page.getByRole('tab', { name: 'Prenotazioni' }).click();
     await page.getByRole('button', { name: '+ Nuova prenotazione' }).click();
     expect(await scan()).toEqual([]);
+  });
+});
+
+test.describe('Calendar', { annotation: { type: 'area', description: 'Admin' } }, () => {
+  test.skip(!IS_LOCAL, 'Signs in as staff@localhost: local copy only');
+  test.skip(({ isMobile }) => isMobile, 'Admin is tested on desktop');
+
+  /** Opens the calendar on the month of `date`. */
+  async function openMonth(page: Page, date: string) {
+    await page.goto(`${ADMIN_URL}/`);
+    await page.getByRole('tab', { name: 'Calendario' }).click();
+    const months = (Number(date.slice(0, 4)) - Number(today().slice(0, 4))) * 12 + Number(date.slice(5, 7)) - Number(today().slice(5, 7));
+    const title = new Date(`${date}T12:00:00Z`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    for (let i = 0; i < months; i++) await page.getByRole('button', { name: 'Mese successivo' }).click();
+    await expect(page.locator('#cal-title')).toHaveText(title);
+    return page.locator(`.cal-day-btn[data-date="${date}"]`);
+  }
+
+  test('each day shows guests booked against places, and a day opens its bookings', { tag: ['@high'] }, async ({ page, request }) => {
+    const date = await emptyDay(request);
+    const capacity = await slotCapacity(request);
+    const name = `Calendario ${Date.now()}`;
+    await book(request, { date, time: '15:00', adults: 5, name, phone: '+39 333 4445556', notes: 'Anniversario' });
+    const day = await openMonth(page, date);
+    await expect(day).toHaveAttribute('aria-label', new RegExp(`15:00: 5 ospiti su ${capacity};.*1 prenotazione`));
+    await expect(day).toContainText(`5/${capacity}`);
+    await expect(day).toContainText(`0/${capacity}`); // 10:30
+    await day.click();
+    await expect(day).toHaveAttribute('aria-pressed', 'true');
+    const details = page.locator('#cal-day');
+    await expect(details).toContainText(`15:00 · 5 ospiti su ${capacity}`);
+    await expect(details).toContainText('Anniversario');
+    await details.getByRole('button', { name }).click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name })).toBeVisible();
+  });
+
+  test('a full time says so, and closed days give their reason', { tag: ['@medium'] }, async ({ page, request }) => {
+    const date = await emptyDay(request);
+    const capacity = await slotCapacity(request);
+    let left = capacity;
+    while (left > 0) { const n = Math.min(10, left); await book(request, { date, time: '10:30', adults: n }); left -= n; }
+    const day = await openMonth(page, date);
+    await expect(day).toContainText(`pieno ${capacity}/${capacity}`);
+    await expect(day).toHaveAttribute('aria-label', /10:30: .*, pieno/);
+    // Sundays in view are closed.
+    await expect(page.locator('td.closed .cal-day-btn[aria-label*="chiuso: Domenica"]').first()).toBeVisible();
+  });
+
+  test('a booking added from a day is on that day', { tag: ['@medium'] }, async ({ page, request }) => {
+    const date = await emptyDay(request);
+    const name = `Dal calendario ${Date.now()}`;
+    const day = await openMonth(page, date);
+    await day.click();
+    await page.getByRole('button', { name: '+ Nuova prenotazione in questo giorno' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByLabel('Giorno')).toHaveValue(date);
+    await dialog.getByLabel('Orario').selectOption('10:30');
+    await dialog.getByLabel('Adulti').fill('2');
+    await dialog.getByLabel('Nome e cognome').fill(name);
+    await dialog.getByLabel('Telefono').fill('+39 333 7778889');
+    await dialog.getByRole('button', { name: 'Crea la prenotazione' }).click();
+    await expect(dialog).toContainText('inserita da staff@localhost');
+    await dialog.getByRole('button', { name: 'Chiudi' }).click();
+    await expect(page.locator('#cal-day')).toContainText(name);
+    await expect(day).toHaveAttribute('aria-label', /10:30: 2 ospiti/);
+  });
+
+  test('the calendar data refuses bad ranges', { tag: ['@medium'] }, async ({ request }) => {
+    for (const q of ['from=2030-01-10&to=2030-01-01', 'from=2030-01-01&to=2030-06-01', 'from=x&to=y']) {
+      expect((await request.get(`${ADMIN_URL}/api/calendar?${q}`)).status(), q).toBe(400);
+    }
   });
 });

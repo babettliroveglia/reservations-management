@@ -56,6 +56,9 @@ closing days' names in the language the pages ask for (`src/i18n.ts`). Tasting n
 
 **Staff admin.** Staff can:
 - see bookings by day and time, search them, and open one to see all its details, including the guest's link,
+- see a month at a glance in the **Calendario** tab: each day shows guests booked against places at each start
+  time, shaded darker as it fills, with full times and closed days (and why) marked in words too. Clicking a day
+  lists its bookings and lets staff add one on that day. On a phone, each day shows its total instead,
 - change a booking (tasting, day, time, party, contact details, notes): the same rules apply, the price is
   worked out again, and the change is saved only if the new time has room (one SQL statement, as for new bookings),
 - add bookings taken by phone or in person, with just an email or just a phone number,
@@ -78,7 +81,8 @@ docker compose down
 ```
 
 - **Local database:** kept in `.state/`. Delete that folder to start again empty.
-- **Local admin:** signs you in as `staff@localhost` without Access, and only on `localhost`.
+- **Local admin:** signs you in as `staff@localhost` without Access, and only on `localhost`. `dev.sh` blanks the
+  real Access settings from `wrangler.admin.toml` for it.
 - **Third Worker on port 8789:** an admin set up as deployed, which the tests check refuses everything.
 
 Typecheck and unit tests:
@@ -101,7 +105,7 @@ The use cases come from OpenResto's own test suite, adapted to tastings:
 |---|---|
 | Booking (`ui/booking.spec.ts`) | Book from start to finish and get a confirmation with the link; cancel from the link; full times can't be chosen; places taken while the guest fills in the form; Sfumature party rules; Sundays greyed out; required details; unknown links; accessibility scan |
 | Booking API (`api/bookings.spec.ts`) | No overbooking, including simultaneous bookings; Sundays and Easter Monday closed; past dates and unknown times refused; party sizes per tasting; required fields; JSON only; the server works out the price; cancelling frees the places |
-| Admin (`admin/admin.spec.ts`) | Refuses everything without an Access login, even with a made-up token; the public Worker has no admin functions; staff see a booking's details and link; change a booking, with price and places updated; changes that don't fit refused; phone bookings; cancel bookings; close and reopen days; change capacity; invalid settings refused; accessibility scan |
+| Admin (`admin/admin.spec.ts`) | Refuses everything without an Access login, even with a made-up token; the public Worker has no admin functions; staff see a booking's details and link; change a booking, with price and places updated; changes that don't fit refused; phone bookings; cancel bookings; close and reopen days; change capacity; invalid settings refused; the calendar (guests per time, full and closed days, a day's bookings, adding one from a day, bad ranges refused); accessibility scan |
 
 Tests that create bookings or use the local admin are skipped when `BASE_URL` points elsewhere. Against
 the deployed trial, only the read-only checks run:

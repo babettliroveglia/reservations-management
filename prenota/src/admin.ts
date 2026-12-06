@@ -5,7 +5,7 @@
 import { accessEmail } from './access.ts';
 import { checkBooking, newToken } from './booking-input.ts';
 import {
-  bookingById, bookingsBetween, cancelBooking, getClosures, getSettings, getTastings, insertBookingIfRoom, updateBookingIfRoom,
+  bookingById, bookingsBetween, calendarDays, cancelBooking, getClosures, getSettings, getTastings, insertBookingIfRoom, updateBookingIfRoom,
 } from './db.ts';
 import { addDays, isValidDate, nowInItaly } from './rules.ts';
 
@@ -82,6 +82,12 @@ async function api(request: Request, env: Env, url: URL, staff: string): Promise
     const to = url.searchParams.get('to') ?? addDays(from, 30);
     if (!isValidDate(from) || !isValidDate(to) || to < from) return problem('Intervallo di date non valido.');
     return json({ bookings: await bookingsBetween(env.DB, from, to) });
+  }
+
+  if (path === '/api/calendar' && method === 'GET') {
+    const from = url.searchParams.get('from') ?? '', to = url.searchParams.get('to') ?? '';
+    if (!isValidDate(from) || !isValidDate(to) || to < from || addDays(from, 62) < to) return problem('Intervallo di date non valido.');
+    return json(await calendarDays(env.DB, from, to));
   }
 
   const cancel = path.match(/^\/api\/bookings\/(\d+)\/cancel$/);

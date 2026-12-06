@@ -21,12 +21,14 @@
   }
 
   // Tabs
-  for (const name of ['bookings', 'closures', 'settings']) {
+  const TABS = ['bookings', 'calendar', 'closures', 'settings'];
+  for (const name of TABS) {
     $(`tab-${name}`).addEventListener('click', () => {
-      for (const other of ['bookings', 'closures', 'settings']) {
+      for (const other of TABS) {
         $(`tab-${other}`).setAttribute('aria-selected', String(other === name));
         $(`panel-${other}`).hidden = other !== name;
       }
+      if (name === 'calendar') loadCalendar();
       if (name === 'closures') loadClosures();
       if (name === 'settings') loadSettings();
     });
@@ -119,7 +121,10 @@
   // Booking details and editing, in a dialog
   const dialog = $('booking-dialog');
   $('dialog-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { if (dialog.dataset.changed === '1') loadBookings(); dialog.dataset.changed = ''; });
+  dialog.addEventListener('close', () => {
+    if (dialog.dataset.changed === '1') { if ($('panel-calendar').hidden) loadBookings(); else loadCalendar(); }
+    dialog.dataset.changed = '';
+  });
 
   async function showBooking(id) {
     let b;
@@ -195,7 +200,8 @@
       + (adultsOnly ? ' · solo adulti' : ` · ragazzi ${t.teen_discount_pct}% di sconto, bambini gratis`);
   }
 
-  function editBooking(b) {
+  /** b: the booking to change, or null for a new one (on `date`, if given). */
+  function editBooking(b, date = '') {
     editing = b;
     $('dialog-view').hidden = true;
     const form = $('booking-form');
@@ -205,7 +211,7 @@
     $('f-tasting').innerHTML = '';
     for (const t of state.me.tastings) $('f-tasting').add(new Option(`${t.name} (${euro(t.price_adult_cents)})`, t.id));
     $('f-tasting').value = b ? b.tasting_id : state.me.tastings[0].id;
-    $('f-date').value = b ? b.date : '';
+    $('f-date').value = b ? b.date : date;
     $('f-date').min = b && b.date < state.me.today ? b.date : state.me.today;
     fillTimes(b?.time);
     $('f-adults').value = b ? b.adults : 2;
@@ -216,12 +222,119 @@
     $('f-save').disabled = false;
     updatePrice();
     if (!dialog.open) dialog.showModal();
-    $(b ? 'f-tasting' : 'f-date').focus();
+    $(b || date ? 'f-tasting' : 'f-date').focus();
   }
 
   for (const id of ['f-tasting', 'f-adults', 'f-teens', 'f-children']) $(id).addEventListener('input', updatePrice);
   $('f-cancel').addEventListener('click', () => { if (editing) showBooking(editing.id); else dialog.close(); });
   $('new-booking').addEventListener('click', () => editBooking(null));
+
+  // Calendar: a month, Monday first. Each day shows guests booked / places at each start time.
+  const cal = { month: '', selected: '', capacity: 0 };
+  const monthTitle = m => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const shiftMonth = (m, n) => { const d = new Date(`${m}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+  const mondayIndex = d => (new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const level = (guests, capacity) => guests >= capacity ? 'full' : guests >= capacity * .75 ? 'l3' : guests >= capacity / 2 ? 'l2' : guests > 0 ? 'l1' : '';
+
+  async function loadCalendar() {
+    if (!cal.month) cal.month = state.me.today.slice(0, 7);
+    const first = `${cal.month}-01`;
+    const from = addDays(first, -mondayIndex(first));
+    const last = addDays(`${shiftMonth(cal.month, 1)}-01`, -1);
+    const to = addDays(last, 6 - mondayIndex(last));
+    $('cal-title').textContent = monthTitle(cal.month);
+    const box = $('calendar');
+    let data;
+    try { data = await api(`/api/calendar?from=${from}&to=${to}`); } catch (err) { box.textContent = err.message; return; }
+    cal.capacity = data.capacity;
+    const table = el('table', { className: 'cal' });
+    table.innerHTML = `<thead><tr>${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(d => `<th scope="col">${d}</th>`).join('')}</tr></thead>`;
+    const tbody = el('tbody');
+    let tr;
+    data.days.forEach((day, i) => {
+      if (i % 7 === 0) { tr = el('tr'); tbody.appendChild(tr); }
+      tr.appendChild(dayCell(day));
+    });
+    table.appendChild(tbody);
+    box.innerHTML = '';
+    box.appendChild(table);
+    if (cal.selected) showDay(cal.selected);
+  }
+
+  function dayCell(day) {
+    const td = el('td');
+    const classes = [];
+    if (!day.date.startsWith(cal.month)) classes.push('outside');
+    if (day.date === state.me.today) classes.push('today');
+    if (day.date < state.me.today) classes.push('past');
+    if (day.closed) classes.push('closed');
+    td.className = classes.join(' ');
+    const btn = el('button', { type: 'button', className: 'cal-day-btn' });
+    btn.dataset.date = day.date;
+    btn.setAttribute('aria-pressed', String(day.date === cal.selected));
+    btn.appendChild(el('span', { className: 'cal-num' }, String(Number(day.date.slice(8)))));
+    const said = [longDate(day.date)];
+    if (day.closed) { btn.appendChild(el('span', { className: 'cal-closed' }, day.closed)); said.push(`chiuso: ${day.closed}`); }
+    let guests = 0, bookings = 0;
+    for (const s of day.slots) {
+      guests += s.guests; bookings += s.bookings;
+      const full = s.guests >= cal.capacity;
+      const line = el('span', { className: `cal-slot ${level(s.guests, cal.capacity)}` });
+      line.append(el('span', {}, s.time), el('span', {}, full ? `pieno ${s.guests}/${cal.capacity}` : `${s.guests}/${cal.capacity}`));
+      btn.appendChild(line);
+      said.push(`${s.time}: ${s.guests} ospiti su ${cal.capacity}${full ? ', pieno' : ''}`);
+    }
+    // On a phone only the day's total shows: guests / places at all its times.
+    const places = cal.capacity * day.slots.length;
+    if (day.slots.length) btn.appendChild(el('span', { className: `cal-total cal-slot ${level(guests, places)}` }, `${guests}/${places}`));
+    said.push(bookings === 1 ? '1 prenotazione' : `${bookings} prenotazioni`);
+    btn.setAttribute('aria-label', said.join('; '));
+    btn.addEventListener('click', () => {
+      cal.selected = day.date;
+      for (const b of $('calendar').querySelectorAll('.cal-day-btn')) b.setAttribute('aria-pressed', String(b.dataset.date === day.date));
+      showDay(day.date);
+    });
+    td.appendChild(btn);
+    return td;
+  }
+
+  /** Under the calendar: one day's bookings, by start time. */
+  async function showDay(date) {
+    const box = $('cal-day');
+    box.innerHTML = '';
+    let bookings;
+    try { ({ bookings } = await api(`/api/bookings?from=${date}&to=${date}`)); } catch (err) { box.textContent = err.message; return; }
+    bookings = bookings.filter(b => b.status === 'confirmed');
+    box.appendChild(el('h2', {}, longDate(date)));
+    if (date >= state.me.today) {
+      const add = el('button', { type: 'button', className: 'secondary' }, '+ Nuova prenotazione in questo giorno');
+      add.addEventListener('click', () => editBooking(null, date));
+      box.appendChild(add);
+    }
+    if (!bookings.length) { box.appendChild(el('p', { className: 'empty' }, 'Nessuna prenotazione.')); return; }
+    const byTime = new Map();
+    for (const b of bookings) { if (!byTime.has(b.time)) byTime.set(b.time, []); byTime.get(b.time).push(b); }
+    for (const [time, list] of byTime) {
+      const guests = list.reduce((n, b) => n + b.guests, 0);
+      box.appendChild(el('p', { className: 'slot-head' }, `${time} · ${guests} ospiti su ${cal.capacity}`));
+      const ul = el('ul');
+      for (const b of list) {
+        const li = el('li');
+        const open = el('button', { type: 'button', className: 'open', title: 'Apri la prenotazione' }, b.name);
+        open.addEventListener('click', () => showBooking(b.id));
+        li.append(open, el('span', {}, b.tasting_name), el('span', {}, people(b)));
+        const contact = [b.phone, b.email].filter(Boolean).join(' · ');
+        if (contact) li.appendChild(el('span', { className: 'muted' }, contact));
+        if (b.notes) li.appendChild(el('span', { className: 'muted' }, b.notes));
+        ul.appendChild(li);
+      }
+      box.appendChild(ul);
+    }
+  }
+
+  $('cal-prev').addEventListener('click', () => { cal.month = shiftMonth(cal.month, -1); loadCalendar(); });
+  $('cal-next').addEventListener('click', () => { cal.month = shiftMonth(cal.month, 1); loadCalendar(); });
+  $('cal-today').addEventListener('click', () => { cal.month = state.me.today.slice(0, 7); cal.selected = state.me.today; loadCalendar(); });
 
   $('booking-form').addEventListener('submit', async e => {
     e.preventDefault();

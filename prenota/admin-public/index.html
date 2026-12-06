@@ -15,6 +15,7 @@
   </header>
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" id="tab-bookings" aria-selected="true" aria-controls="panel-bookings">Prenotazioni</button>
+    <button type="button" role="tab" id="tab-calendar" aria-selected="false" aria-controls="panel-calendar">Calendario</button>
     <button type="button" role="tab" id="tab-closures" aria-selected="false" aria-controls="panel-closures">Chiusure</button>
     <button type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings">Impostazioni</button>
   </nav>
@@ -29,6 +30,18 @@
         <button type="button" id="new-booking" class="secondary">+ Nuova prenotazione</button>
       </form>
       <div id="bookings"></div>
+    </section>
+
+    <section id="panel-calendar" role="tabpanel" aria-labelledby="tab-calendar" hidden>
+      <div class="row cal-nav">
+        <button type="button" class="secondary" id="cal-prev" aria-label="Mese precedente">‹</button>
+        <h2 id="cal-title" aria-live="polite"></h2>
+        <button type="button" class="secondary" id="cal-next" aria-label="Mese successivo">›</button>
+        <button type="button" class="secondary" id="cal-today">Oggi</button>
+        <p class="hint cal-legend">Ospiti prenotati / posti per orario. Più scuro = più pieno.</p>
+      </div>
+      <div id="calendar"></div>
+      <section id="cal-day" aria-live="polite"></section>
     </section>
 
     <section id="panel-closures" role="tabpanel" aria-labelledby="tab-closures" hidden>
